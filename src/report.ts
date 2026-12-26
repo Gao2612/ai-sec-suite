@@ -1,0 +1,50 @@
+import { SEVERITIES, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
+
+const SHOWN_PER_LAYER = 5;
+
+export function formatJson(report: SuiteReport): string {
+  return JSON.stringify(report, null, 2);
+}
+
+export function formatText(r: SuiteReport): string {
+  const { score, grade, cappedFrom } = r.summary;
+  const total = score === null ? "no total" : `${score}/100 (${grade})`;
+  const lines = [
+    `ai-sec-suite v${r.version}${r.target === null ? "" : `: ${r.target}`}`,
+    "",
+    r.verdictText,
+    `Total: ${total}${cappedFrom === undefined ? "" : `, held down from ${cappedFrom} by the findings below`}`,
+    "",
+    ...r.layers.map(layerLine)
+  ];
+  for (const layer of r.layers.filter((l) => l.findings.length > 0 || l.notes.length > 0)) {
+    lines.push("", `${layer.title} (${layer.tool})`);
+    for (const f of layer.findings.slice(0, SHOWN_PER_LAYER)) lines.push(...findingLines(f));
+    if (layer.findings.length > SHOWN_PER_LAYER) lines.push(`  and ${layer.findings.length - SHOWN_PER_LAYER} more, all of them in the JSON report`);
+    for (const note of layer.notes) lines.push(`  Note: ${note}`);
+  }
+  return lines.map(printable).join("\n");
+}
+
+function layerLine(l: LayerReport): string {
+  const name = l.title.padEnd(24);
+  if (l.status === "graded") return `  ${name}${`${l.score}/100 (${l.grade})`.padEnd(14)}${counts(l.bySeverity)}`;
+  const label = { ungraded: "no score", empty: "nothing to check", skipped: "not tested", error: "FAILED" }[l.status];
+  const found = l.findings.length > 0 ? `; found so far: ${counts(l.bySeverity)}` : "";
+  return `  ${name}${label}: ${l.reason}${found}`;
+}
+
+function counts(by: Record<Severity, number>): string {
+  const parts = SEVERITIES.filter((s) => by[s] > 0).map((s) => `${by[s]} ${s}`);
+  return parts.length > 0 ? parts.join(", ") : "no findings";
+}
+
+function findingLines(f: Finding): string[] {
+  const where = f.file === undefined ? "" : `  ${f.file}${f.line === undefined ? "" : `:${f.line}`}`;
+  return [`  [${f.severity.toUpperCase()}] ${f.rule} ${f.title}${where}`, `      ${f.message}`];
+}
+
+/** Shows control and invisible characters as codes, so text from a hostile target cannot repaint the terminal. */
+function printable(line: string): string {
+  return line.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (c) => `\\u{${(c.codePointAt(0) as number).toString(16)}}`);
+}

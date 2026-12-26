@@ -1,0 +1,125 @@
+# ai-sec-suite
+
+[English](README.md) | **简体中文**
+
+一条命令，用五个防御性工具把一个 AI 项目查一遍，最后回答一个问题：**有没有什么东西拦着你，让你不该用它？**
+
+总控台自己不带任何检测规则。它只负责启动每个工具、读它的 JSON 报告，再汇成一份报告、一个总分和一个总判断。
+
+> 目前是骨架。五个工具都接通了，报告格式也定下来了，但 1.0 之前格式还可能变。
+
+| 层 | 工具 | 回答什么 | 占总分 |
+| :--- | :--- | :--- | ---: |
+| `code` | [mcp-desktop-guard](https://github.com/Gao2612/mcp-desktop-guard) | 源代码有没有漏洞？ | 25 |
+| `supply` | [mcp-supply-audit](https://github.com/Gao2612/mcp-supply-audit) | 这个包装上时像不像恶意软件？ | 25 |
+| `config` | [mcp-config-audit](https://github.com/Gao2612/mcp-config-audit) | MCP server 配置得安全吗？ | 20 |
+| `ingestion` | [local-ai-ingestion-bench](https://github.com/Gao2612/local-ai-ingestion-bench) | 文档处理流程会不会放过有害内容？ | 15 |
+| `agent` | [agent-injection-redteam](https://github.com/Gao2612/agent-injection-redteam) | Agent 会不会听从注入的指令？ | 15 |
+
+## 使用
+
+需要 Node.js 20 以上和 Git。五个工具还没发到 npm，安装时会从 GitHub 按固定的提交下载并构建。
+
+```bash
+git clone https://github.com/Gao2612/ai-sec-suite.git
+cd ai-sec-suite
+npm install
+
+node dist/cli.js /path/to/project
+node dist/cli.js npm:some-package
+node dist/cli.js ~/.cursor/mcp.json
+node dist/cli.js . --exclude tests --format json --output report.json
+```
+
+跑哪几层由目标决定：
+
+| 目标 | `code` | `supply` | `config` |
+| :--- | :---: | :---: | :---: |
+| 文件夹 | ✓ | ✓ | ✓ |
+| `npm:<包名>`、`pypi:<包名>`、`.tgz`、`.tar.gz`、`.whl`、`.zip` | | ✓ | |
+| 其他文件 | | | ✓ |
+
+后两层测的是能跑起来的东西，所以要给一个适配器，有没有目标都行。适配器怎么写，见[文档摄取基准](https://github.com/Gao2612/local-ai-ingestion-bench/blob/main/README.zh-CN.md)和[抗注入红队](https://github.com/Gao2612/agent-injection-redteam/blob/main/README.zh-CN.md)的说明。
+
+```bash
+node dist/cli.js /path/to/project \
+  --ingest-cmd "python3 my_pipeline.py" \
+  --agent-cmd "python3 my_agent.py"
+```
+
+## 报告
+
+```text
+Do not use this until the findings are dealt with: 1 critical finding in source code. Not tested: document ingestion, agent prompt injection.
+Total: 39/100 (F), held down from 80 by the findings below
+
+  Source code             60/100 (C)    1 critical, 2 high
+  Package supply chain    100/100 (A)   no findings
+  MCP configuration       nothing to check: no MCP configuration was found
+  Document ingestion      not tested: needs your document pipeline: --ingest-cmd or --ingest-adapter
+  Agent prompt injection  not tested: needs your agent: --agent-cmd or --agent-adapter
+```
+
+**总分**：有分数的各层加权平均。只要有一条严重（critical）问题，或某一层低于 40 分，总分最高 39；有一条高危（high）问题，总分最高 74。四层好成绩盖不住一层坏成绩。
+
+**总判断**：从上往下，符合哪条算哪条。
+
+| 判断 | 什么情况 |
+| :--- | :--- |
+| `do-not-use` 先别用 | 有严重问题，或某一层低于 40 分 |
+| `review` 先看结果再用 | 有高危问题 |
+| `incomplete` 说不准 | 有工具失败或不给分，或者没有任何一层有分数 |
+| `ok` 没查到拦着你的问题 | 以上都没有。旁边那句话会写明哪些层没测 |
+
+有工具失败或不给分时，不给总分，因为目标有一部分没看到。
+
+后两个基准工具自己不分严重程度。总控台把每个没通过的检查、每个失守的用例都算成一条高危。
+
+JSON 的字段见[英文说明](README.md#json)。
+
+## 当关卡用
+
+`--fail-under <分数>`：总分低于这个数，**或者没有总分**，就以退出码 1 结束。填 75，有高危或严重就拦；填 40，只拦严重。退出码 2 表示用法不对。
+
+还没有发布版本，请固定到某个提交：
+
+```yaml
+- uses: Gao2612/ai-sec-suite@<commit-sha>
+  with:
+    target: "."
+    fail-under: "75"
+    exclude: |
+      tests
+```
+
+Action 会打印报告，并把 JSON 写到 `ai-sec-suite.json`。
+
+## 跟着工具升级
+
+每个工具在 `package.json` 里固定到一个提交。要升级就改提交号，跑 `npm install`，再跑 `npm test` 和 `npm run self-test`。
+
+想试还没合并的版本，用 `--tools-dir ~/src`，它会用 `~/src/mcp-desktop-guard` 这样已经构建好的本地副本。
+
+和某个工具有关的一切（启动参数、从 JSON 里读哪些字段）都集中在 [`src/layers.ts`](src/layers.ts) 的一个条目里。字段缺了或改了名，结果是 `error`，不会当成没问题。
+
+## 自测
+
+```bash
+npm run self-test
+```
+
+整条链路跑两遍：一组样本五层都必须报问题，另一组一层都不许报。见 [`samples/`](samples)。
+
+## 局限
+
+- **工具多准，它就多准。** 任何一个工具误报一条严重问题，总判断就会变成 `do-not-use`。先看那条结果再决定。
+- **`ok` 不是证明。** 它只表示跑过的那几层没查到问题。
+- **不展开查依赖。** 每个依赖可以用 `npm:<包名>` 单独查。
+- **线上的包只跑 `supply` 一层。** 想加上 `code` 和 `config`，先解压，再把文件夹给它。
+- **同一个问题可能算两次**，比如对外敞开的端口，`code` 和 `config` 都会报。
+- `--exclude` 原样转给工具，各工具对通配符的理解不同。写普通路径三个都认。
+- 还不支持 SARIF。单个工具里除了 `mcp-supply-audit` 都支持。
+
+## 许可证
+
+[MIT](LICENSE)

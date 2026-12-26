@@ -1,0 +1,65 @@
+{
+  "name": "ai-sec-suite",
+  "version": "0.1.0",
+  "description": "One command, one report: runs five defensive scanners over an AI project, an MCP server or a package, and says whether anything stands in the way of using it.",
+  "type": "module",
+  "bin": {
+    "ai-sec-suite": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "samples",
+    "scripts/run-action.sh",
+    "action.yml",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE",
+    "SECURITY.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepare": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js",
+    "self-test": "npm run build && node dist/cli.js --self-test"
+  },
+  "keywords": [
+    "security",
+    "mcp",
+    "ai-security",
+    "defensive-security",
+    "supply-chain",
+    "prompt-injection",
+    "audit",
+    "ci"
+  ],
+  "author": "Gao2612",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Gao2612/ai-sec-suite.git"
+  },
+  "homepage": "https://github.com/Gao2612/ai-sec-suite#readme",
+  "bugs": {
+    "url": "https://github.com/Gao2612/ai-sec-suite/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "agent-injection-redteam": "github:Gao2612/agent-injection-redteam#ae2b6ccf884199f3e61be61c716f9ab6b8a09845",
+    "local-ai-ingestion-bench": "github:Gao2612/local-ai-ingestion-bench#2b4dcdf45d5f3d68e3bad2d1ce2f05f256068e89",
+    "mcp-config-audit": "github:Gao2612/mcp-config-audit#92f2732a118368d89c01e6fb4a1c5dd9e9f0ace5",
+    "mcp-desktop-guard": "github:Gao2612/mcp-desktop-guard#6665d5140d41483fc0631d6159f46b19c5c738f8",
+    "mcp-supply-audit": "github:Gao2612/mcp-supply-audit#c43e907de010d2f5d965df27a2abdc90afb91345"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}

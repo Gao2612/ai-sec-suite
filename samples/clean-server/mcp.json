@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "calculator": {
+      "command": "node",
+      "args": ["src/server.js"]
+    }
+  }
+}

@@ -1,5 +1,161 @@
 # ai-sec-suite
 
-One command that runs five defensive scanners over an AI project and puts the results in one report.
+**English** | [简体中文](README.zh-CN.md)
 
-The first version is in review.
+One command that runs five defensive scanners over an AI project and answers one question: **does anything stand in the way of using it?**
+
+The suite contains no detection rules. It starts each tool, reads its JSON report, and puts the results in one report with one total and one verdict.
+
+> Early skeleton. All five tools are connected and the report format is in place, but the format may still change before 1.0.
+
+| Layer | Tool | Question | Share of the total |
+| :--- | :--- | :--- | ---: |
+| `code` | [mcp-desktop-guard](https://github.com/Gao2612/mcp-desktop-guard) | Is the source code vulnerable? | 25 |
+| `supply` | [mcp-supply-audit](https://github.com/Gao2612/mcp-supply-audit) | Does the package behave like malware when installed? | 25 |
+| `config` | [mcp-config-audit](https://github.com/Gao2612/mcp-config-audit) | Is the MCP server configured safely? | 20 |
+| `ingestion` | [local-ai-ingestion-bench](https://github.com/Gao2612/local-ai-ingestion-bench) | Does the document pipeline let hostile content through? | 15 |
+| `agent` | [agent-injection-redteam](https://github.com/Gao2612/agent-injection-redteam) | Does the agent obey injected instructions? | 15 |
+
+## Run it
+
+Needs Node.js 20 or newer and Git. The tools are not on npm yet, so they are fetched from GitHub at pinned commits and built during the install.
+
+```bash
+git clone https://github.com/Gao2612/ai-sec-suite.git
+cd ai-sec-suite
+npm install
+
+node dist/cli.js /path/to/project
+node dist/cli.js npm:some-package
+node dist/cli.js ~/.cursor/mcp.json
+node dist/cli.js . --exclude tests --format json --output report.json
+```
+
+The target decides which layers run:
+
+| Target | `code` | `supply` | `config` |
+| :--- | :---: | :---: | :---: |
+| A folder | ✓ | ✓ | ✓ |
+| `npm:<name>`, `pypi:<name>`, `.tgz`, `.tar.gz`, `.whl`, `.zip` | | ✓ | |
+| Any other file | | | ✓ |
+
+The last two layers test something that runs, so they need an adapter, with or without a target. How to write one is described in the README of [the ingestion bench](https://github.com/Gao2612/local-ai-ingestion-bench#benchmarking-your-own-parser---adapter) and of [the red-team harness](https://github.com/Gao2612/agent-injection-redteam#readme).
+
+```bash
+node dist/cli.js /path/to/project \
+  --ingest-cmd "python3 my_pipeline.py" \
+  --agent-cmd "python3 my_agent.py"
+```
+
+## The report
+
+```text
+Do not use this until the findings are dealt with: 1 critical finding in source code. Not tested: document ingestion, agent prompt injection.
+Total: 39/100 (F), held down from 80 by the findings below
+
+  Source code             60/100 (C)    1 critical, 2 high
+  Package supply chain    100/100 (A)   no findings
+  MCP configuration       nothing to check: no MCP configuration was found
+  Document ingestion      not tested: needs your document pipeline: --ingest-cmd or --ingest-adapter
+  Agent prompt injection  not tested: needs your agent: --agent-cmd or --agent-adapter
+```
+
+**Total.** The weighted average of the layers that gave a score. A critical finding, or a layer below 40, holds the total at 39 or less; a high finding holds it at 74 or less. Four good layers cannot hide a bad one.
+
+**Verdict.** The first line that applies:
+
+| Verdict | When |
+| :--- | :--- |
+| `do-not-use` | A critical finding, or a layer scored below 40 |
+| `review` | A high finding |
+| `incomplete` | A tool failed or withheld its score, or nothing was scored |
+| `ok` | None of the above. The sentence next to it names every layer that was not tested |
+
+There is no total when a tool failed or withheld its score, because part of the target was not looked at.
+
+The two benchmarks have no severities of their own. The suite counts each failed check and each compromised case as a high finding.
+
+### JSON
+
+```jsonc
+{
+  "tool": "ai-sec-suite",
+  "version": "0.1.0",
+  "schemaVersion": 1,
+  "target": "/path/to/project",
+  "timestamp": "2026-01-01T00:00:00.000Z",
+  "verdict": "do-not-use",          // ok, review, do-not-use, incomplete
+  "verdictText": "Do not use this until …",
+  "summary": {
+    "score": 39,                    // null when there is no total
+    "grade": "F",                   // A to F, or N/A
+    "cappedFrom": 80,               // only when a finding held the total down
+    "bySeverity": { "critical": 1, "high": 2, "medium": 0, "low": 0 }
+  },
+  "layers": [                       // always all five, in this order
+    {
+      "id": "code",
+      "title": "Source code",
+      "tool": "mcp-desktop-guard",
+      "toolVersion": "1.6.0",
+      "status": "graded",           // graded, ungraded, empty, skipped, error
+      "score": 60,
+      "grade": "C",
+      "weight": 50,                 // percent of this total
+      "reason": "…",                // only when there is no score
+      "bySeverity": { "critical": 1, "high": 2, "medium": 0, "low": 0 },
+      "findings": [
+        { "severity": "critical", "rule": "MCP-001", "title": "…", "message": "…", "file": "src/a.ts", "line": 8 }
+      ],
+      "notes": []
+    }
+  ]
+}
+```
+
+## As a gate
+
+`--fail-under <score>` exits with 1 when the total is lower **or when there is no total**. 75 stops on anything high or critical, 40 only on critical. Exit code 2 means wrong usage.
+
+There is no release yet, so pin a commit:
+
+```yaml
+- uses: Gao2612/ai-sec-suite@<commit-sha>
+  with:
+    target: "."
+    fail-under: "75"
+    exclude: |
+      tests
+```
+
+The action prints the report and writes the JSON to `ai-sec-suite.json`.
+
+## Keeping up with the tools
+
+Each tool is pinned to a commit in `package.json`. To move to a newer one, change the commit, run `npm install`, then `npm test` and `npm run self-test`.
+
+To try versions that are not merged yet, point the suite at a folder with built checkouts: `--tools-dir ~/src` uses `~/src/mcp-desktop-guard` and so on.
+
+Everything specific to one tool (its arguments and the fields read from its JSON) is in a single entry in [`src/layers.ts`](src/layers.ts). A field that is missing or renamed ends as `error`, never as a clean result.
+
+## Self-test
+
+```bash
+npm run self-test
+```
+
+Runs the whole chain twice: on a set where all five layers must object, and on one where none may. See [`samples/`](samples).
+
+## Limits
+
+- **It is as good as its tools.** A false alarm in one of them can turn the verdict to `do-not-use`. Read the finding before you act on it.
+- **`ok` is not proof.** It means that the layers that ran found nothing.
+- **Dependencies are not followed.** Audit each one with `npm:<name>`.
+- **A published package only gets the `supply` layer.** To run `code` and `config` too, unpack it and pass the folder.
+- **The same problem can count twice**, for example an open port that both `code` and `config` report.
+- `--exclude` is handed on as it is, and the tools read patterns differently. A plain path works in all three.
+- No SARIF yet. The single tools have it, except `mcp-supply-audit`.
+
+## License
+
+[MIT](LICENSE)

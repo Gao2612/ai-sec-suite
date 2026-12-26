@@ -1,0 +1,98 @@
+export const SEVERITIES = ["critical", "high", "medium", "low"] as const;
+export type Severity = (typeof SEVERITIES)[number];
+
+export type Grade = "A" | "B" | "C" | "D" | "F" | "N/A";
+
+export type LayerId = "code" | "supply" | "config" | "ingestion" | "agent";
+
+/**
+ * - `graded`: the tool ran and gave a score
+ * - `ungraded`: the tool ran but withheld its score, because part of the target was not read or tested
+ * - `empty`: the target holds nothing of the kind this tool reads
+ * - `skipped`: the tool was not started
+ * - `error`: the tool crashed, timed out, or answered in a shape this version does not know
+ */
+export type LayerStatus = "graded" | "ungraded" | "empty" | "skipped" | "error";
+
+export type Verdict = "ok" | "review" | "do-not-use" | "incomplete";
+
+/** What the suite keeps of a finding, whichever tool it comes from. */
+export interface Finding {
+  severity: Severity;
+  rule: string;
+  title: string;
+  message: string;
+  file?: string;
+  line?: number;
+}
+
+/** What a tool's own report comes down to. */
+export interface ToolOutcome {
+  toolVersion: string;
+  status: "graded" | "ungraded" | "empty";
+  /** 0 to 100, exactly as the tool gave it. null unless `status` is `graded`. */
+  score: number | null;
+  /** Why there is no score. */
+  reason?: string;
+  findings: Finding[];
+  /** Limits of this result that the reader should know. */
+  notes: string[];
+}
+
+export interface LayerReport {
+  id: LayerId;
+  title: string;
+  tool: string;
+  toolVersion: string | null;
+  status: LayerStatus;
+  score: number | null;
+  grade: Grade;
+  /** Share of the total in percent, after layers without a score have dropped out. */
+  weight: number;
+  reason?: string;
+  bySeverity: Record<Severity, number>;
+  /** Most severe first. */
+  findings: Finding[];
+  notes: string[];
+}
+
+export interface SuiteReport {
+  tool: "ai-sec-suite";
+  version: string;
+  /** Goes up when a field is removed or changes its meaning. */
+  schemaVersion: 1;
+  target: string | null;
+  timestamp: string;
+  verdict: Verdict;
+  /** The verdict in a sentence, with its reason. */
+  verdictText: string;
+  summary: {
+    /** null when a layer that ran has no score. */
+    score: number | null;
+    grade: Grade;
+    /** Set when a severe finding holds the total below the weighted average. */
+    cappedFrom?: number;
+    bySeverity: Record<Severity, number>;
+  };
+  layers: LayerReport[];
+}
+
+export interface SuiteOptions {
+  /** A folder, a file, or a package written as `npm:name` or `pypi:name`. */
+  target?: string;
+  /** Run only these layers. */
+  layers?: LayerId[];
+  /** Handed to the three static scanners unchanged. */
+  exclude?: string[];
+  ingestCmd?: string;
+  ingestAdapter?: string;
+  agentCmd?: string;
+  agentAdapter?: string;
+  /** Per layer. */
+  timeoutMs?: number;
+  /** Folder with local checkouts of the tools, used instead of the installed ones. */
+  toolsDir?: string;
+  onLayer?: (title: string, tool: string) => void;
+}
+
+export class UsageError extends Error {}
