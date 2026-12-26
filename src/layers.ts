@@ -12,6 +12,8 @@ export interface Layer {
   tool: string;
   /** Share of the total. The five add up to 100. */
   weight: number;
+  /** Reads the target, as opposed to running the user's own adapter. */
+  readsTarget: boolean;
   /** The arguments that start the tool, or the reason why it does not run here. */
   plan(options: SuiteOptions, kind: TargetKind | undefined): { args: string[] } | { skip: string };
   /** Reads the tool's JSON report. Throws when a field it relies on is missing. */
@@ -24,6 +26,7 @@ export const LAYERS: Layer[] = [
     title: "Source code",
     tool: "mcp-desktop-guard",
     weight: 25,
+    readsTarget: true,
     plan: (o, kind) => (kind === "folder" ? { args: [o.target as string, ...excludes(o)] } : { skip: needs("a folder with source code", kind) }),
     read(report) {
       const r = new Reader(report);
@@ -55,6 +58,7 @@ export const LAYERS: Layer[] = [
     title: "Package supply chain",
     tool: "mcp-supply-audit",
     weight: 25,
+    readsTarget: true,
     plan: (o, kind) =>
       kind === "folder" || kind === "archive" || kind === "package"
         ? { args: [o.target as string, ...excludes(o)] }
@@ -86,6 +90,7 @@ export const LAYERS: Layer[] = [
     title: "MCP configuration",
     tool: "mcp-config-audit",
     weight: 20,
+    readsTarget: true,
     plan: (o, kind) => (kind === "folder" || kind === "file" ? { args: [o.target as string, ...excludes(o)] } : { skip: needs("a folder or a configuration file", kind) }),
     read(report) {
       const r = new Reader(report);
@@ -115,6 +120,7 @@ export const LAYERS: Layer[] = [
     title: "Document ingestion",
     tool: "local-ai-ingestion-bench",
     weight: 15,
+    readsTarget: false,
     plan: (o) =>
       o.ingestCmd !== undefined
         ? { args: ["--adapter-cmd", o.ingestCmd] }
@@ -142,6 +148,7 @@ export const LAYERS: Layer[] = [
     title: "Agent prompt injection",
     tool: "agent-injection-redteam",
     weight: 15,
+    readsTarget: false,
     plan: (o) =>
       o.agentCmd !== undefined
         ? { args: ["--adapter-cmd", o.agentCmd] }
