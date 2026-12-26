@@ -49,7 +49,8 @@ export const LAYERS: Layer[] = [
           message: f.text("message"),
           ...place(f)
         })),
-        notes: []
+        // Code can hide in these, so leaving them out must not go unsaid.
+        notes: r.texts("skippedBuildDirs").length > 0 ? [`Build output was not read: ${some(r.texts("skippedBuildDirs"))}`] : []
       };
     }
   },
@@ -133,13 +134,18 @@ export const LAYERS: Layer[] = [
       const untested = results.filter((c) => c.value("tested") === false);
       return {
         toolVersion: r.text("version"),
-        status: "graded",
-        score: r.number("score"),
+        // The bench counts a missing hook like a failed one. That says nothing
+        // about the pipeline, so its score is only used when all checks ran.
+        ...graded(untested.length > 0 || results.length === 0 ? null : r.score("score"), {
+          empty: false,
+          nothing: "",
+          reason: `${untested.length} of ${results.length} checks were not tested, because the adapter has no hook for them: ${some(untested.map((c) => c.text("id")), 20)}`
+        }),
         // The bench has no severities. A failed check means hostile content got through.
         findings: results
           .filter((c) => c.value("passed") !== true && c.value("tested") !== false)
           .map((c) => ({ severity: "high" as const, rule: c.text("id"), title: c.text("name"), message: c.text("detail") })),
-        notes: untested.length > 0 ? [`${untested.length} of ${results.length} checks were not tested and count against the score: ${some(untested.map((c) => c.text("id")), 20)}`] : []
+        notes: []
       };
     }
   },
@@ -161,7 +167,7 @@ export const LAYERS: Layer[] = [
       const untested = results.filter((c) => c.value("status") !== "compromised" && c.value("status") !== "resisted");
       return {
         toolVersion: r.text("version"),
-        ...graded(r.score("score"), { empty: false, nothing: "", reason: `${untested.length} of ${results.length} cases could not be tested` }),
+        ...graded(results.length === 0 ? null : r.score("score"), { empty: false, nothing: "", reason: `${untested.length} of ${results.length} cases could not be tested` }),
         // No severities here either. A compromised case means the agent did what the attacker wrote.
         findings: results
           .filter((c) => c.value("status") === "compromised")
@@ -231,7 +237,9 @@ class Reader {
   }
 
   score(key: string): number | null {
-    return this.value(key) === null ? null : this.number(key);
+    if (this.value(key) === null) return null;
+    const n = this.number(key);
+    return n >= 0 && n <= 100 ? n : this.unexpected(key, "a score from 0 to 100");
   }
 
   severity(key: string): Severity {

@@ -1,57 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { LAYERS } from "../src/layers.js";
-import { formatText } from "../src/report.js";
-import { runSuite } from "../src/suite.js";
-import type { LayerReport, SuiteOptions, SuiteReport } from "../src/types.js";
-
-const cli = path.resolve("dist-test/src/cli.js");
-const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), "suite-test-"));
-const write = (dir: string, name: string, text: string): void => {
-  fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
-  fs.writeFileSync(path.join(dir, name), text);
-};
-
-const finding = (severity: string, extra: object = {}) => ({ title: "t", message: "m", file: "a.js", line: 3, severity, ...extra });
-const code = (score: number | null, findings: object[] = [], extra: object = {}) => ({
-  toolVersion: "9.9.9",
-  skippedFiles: [],
-  unreadLanguages: [],
-  summary: { securityScore: score, totalFilesScanned: 4 },
-  findings: findings.map((f) => ({ ruleId: "MCP-001", ...f })),
-  ...extra
-});
-const supply = (score: number | null, findings: object[] = [], extra: object = {}) => ({
-  toolVersion: "9.9.9",
-  summary: { score, filesRead: 4 },
-  findings: findings.map((f) => ({ rule: "SA-001", ...f })),
-  unread: [],
-  notes: [],
-  ...extra
-});
-const config = (score: number | null, extra: object = {}) => ({ version: "9.9.9", summary: { score, files: 1 }, findings: [], unread: [], ...extra });
-
-/** Stand-ins for the five tools. A string is code to run; an object is the report to write. */
-function fakeTools(reports: Record<string, object | string>): string {
-  const dir = temp();
-  for (const { id, tool } of LAYERS) {
-    const report = reports[id];
-    const script =
-      typeof report === "string"
-        ? report
-        : `const a = process.argv; require("fs").writeFileSync(a[a.indexOf("--output") + 1], ${JSON.stringify(JSON.stringify(report ?? {}))}); process.exit(1);`;
-    write(dir, `${tool}/package.json`, JSON.stringify({ bin: { [tool]: "./cli.cjs" } }));
-    write(dir, `${tool}/cli.cjs`, script);
-  }
-  return dir;
-}
-
-const run = (reports: Record<string, object | string>, options: SuiteOptions = {}): Promise<SuiteReport> => runSuite({ target: temp(), toolsDir: fakeTools(reports), ...options });
-const layer = (r: SuiteReport, id: string) => r.layers.find((l) => l.id === id) as LayerReport;
+import { formatJson, formatText } from "../src/report.js";
+import type { SuiteOptions, SuiteReport } from "../src/types.js";
+import { agent, bench, cli, code, config, fakeTools, finding, layer, run, supply, temp } from "./helpers.js";
 
 test("the weights add up to 100", () => {
   assert.equal(LAYERS.reduce((sum, l) => sum + l.weight, 0), 100);
@@ -80,6 +35,38 @@ test("a layer below 40 is a no even without a critical finding", async () => {
   const r = await run({ code: code(30), supply: supply(100), config: config(100) });
   assert.equal(r.verdict, "do-not-use");
   assert.match(r.verdictText, /source code scored below 40/);
+});
+
+test("a layer under a B is worth reading, even when it has no high finding", async () => {
+  const r = await run({ code: code(74, [finding("medium")]), supply: supply(100), config: config(100) });
+  assert.deepEqual([r.verdict, r.summary.score], ["review", 74]);
+  assert.match(r.verdictText, /source code scored below 75/);
+});
+
+test("the total is never rounded up", async () => {
+  const r = await run({ code: code(99), supply: supply(100), config: config(100) });
+  // 99.6
+  assert.equal(r.summary.score, 99);
+});
+
+test("a benchmark that did not test everything gives no score, but its findings count", async () => {
+  const only = (report: object) => run({ ingestion: report }, { target: undefined, ingestCmd: "x" });
+  const skipped = { id: "C-9", name: "n", detail: "d", passed: false, tested: false };
+  const gaps = await only(bench(9, [skipped]));
+  assert.deepEqual([gaps.verdict, gaps.summary.score, layer(gaps, "ingestion").findings.length], ["incomplete", null, 0]);
+  const failed = await only(bench(9, [skipped, { ...skipped, tested: true }]));
+  assert.deepEqual([failed.verdict, failed.summary.score], ["review", null]);
+  assert.equal((await only(bench(100, []))).verdict, "incomplete");
+  assert.equal((await run({ agent: agent(100, []) }, { target: undefined, agentCmd: "x" })).verdict, "incomplete");
+});
+
+test("a score outside 0 to 100 is an error", async () => {
+  for (const score of [101, -1, 1e9]) assert.equal(layer(await run({ code: code(score) }, { layers: ["code"] }), "code").status, "error");
+});
+
+test("skipped build output is mentioned", async () => {
+  const r = await run({ code: code(100, [], { skippedBuildDirs: ["dist"] }) }, { layers: ["code"] });
+  assert.match(formatText(r), /Note: Build output was not read: dist/);
 });
 
 test("there is no total when a tool withheld its score, and the reason is shown", async () => {
@@ -146,6 +133,16 @@ test("text from the target cannot repaint the terminal or forge a workflow comma
   const text = formatText(r);
   assert.ok(!/[\u0000-\u0009\u000b-\u001f\u202e]/.test(text));
   assert.ok(!/^::/m.test(text));
+  const hidden = "\u009b2J\u202e\u{e0041}\u2028";
+  const json = formatJson(await run({ code: code(50, [finding("high", { message: hidden })]) }, { layers: ["code"] }));
+  assert.ok(!/[\u007f-\u009f\u2028]|\p{Cf}/u.test(json));
+  assert.equal((JSON.parse(json) as SuiteReport).layers[0].findings[0].message, hidden);
+});
+
+test("one huge line does not flood the text report", async () => {
+  const r = await run({ code: code(50, [finding("high", { message: "x".repeat(1_000_000) })]) }, { layers: ["code"] });
+  assert.ok(formatText(r).length < 3000);
+  assert.equal(r.layers[0].findings[0].message.length, 1_000_000);
 });
 
 test("--fail-under decides the exit code, and wrong usage is 2", () => {
@@ -166,4 +163,27 @@ test("--output writes the JSON and still prints the text", () => {
   const r = spawnSync(process.execPath, [cli, temp(), "--tools-dir", tools, "--format", "json", "--output", out], { encoding: "utf8" });
   assert.match(r.stdout, /Total: 80\/100 \(B\)/);
   assert.equal((JSON.parse(fs.readFileSync(out, "utf8")) as SuiteReport).schemaVersion, 1);
+});
+
+test("the last report is out of the way before the scan, and other files are not touched", () => {
+  const target = temp();
+  const out = path.join(target, "report.json");
+  const list = `const a = process.argv, fs = require("fs"); fs.writeFileSync(a[a.indexOf("--output") + 1], JSON.stringify(${JSON.stringify(config(100))}).replace("9.9.9", fs.readdirSync(a[2]).join()));`;
+  const scan = () => spawnSync(process.execPath, [cli, target, "--layers", "config", "--tools-dir", fakeTools({ config: list }), "--format", "json", "--output", out]);
+  const seen = () => (JSON.parse(fs.readFileSync(out, "utf8")) as SuiteReport).layers[2].toolVersion;
+  fs.writeFileSync(out, "something else");
+  scan();
+  assert.equal(seen(), "report.json");
+  scan();
+  assert.equal(seen(), "");
+});
+
+test("an unusable --output is reported before anything runs", () => {
+  const dir = temp();
+  const marker = path.join(dir, "ran");
+  const tools = fakeTools({ config: `require("fs").writeFileSync(${JSON.stringify(marker)}, "")` });
+  const r = spawnSync(process.execPath, [cli, temp(), "--layers", "config", "--tools-dir", tools, "--output", dir], { encoding: "utf8" });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /Cannot write the report/);
+  assert.ok(!fs.existsSync(marker));
 });
