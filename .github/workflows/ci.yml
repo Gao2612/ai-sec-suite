@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: ["20", "24"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci
+      - run: npm test
+      - run: npm run self-test
+
+  action:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the action on the clean sample
+        uses: ./
+        with:
+          target: samples/clean-server
+          output: clean.json
+      - name: Run the action on the risky sample
+        id: risky
+        continue-on-error: true
+        uses: ./
+        with:
+          target: samples/risky-server
+          output: risky.json
+      - name: The second run must fail because of its findings
+        run: test "${{ steps.risky.outcome }}" = failure && test "$(jq -r .verdict risky.json)" = do-not-use

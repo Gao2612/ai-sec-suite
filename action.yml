@@ -1,0 +1,79 @@
+name: "ai-sec-suite"
+description: "Runs five defensive scanners over an AI project and gives one report, one score and one verdict."
+author: "Gao2612"
+
+branding:
+  icon: "shield"
+  color: "green"
+
+inputs:
+  target:
+    description: "Folder, file, npm:<name> or pypi:<name>. Empty when only the ingestion or agent layer should run"
+    required: false
+    default: "."
+  layers:
+    description: "Run only these layers, separated by commas: code, supply, config, ingestion, agent"
+    required: false
+    default: ""
+  exclude:
+    description: "Paths for the code, supply and config layers to leave out, one per line"
+    required: false
+    default: ""
+  ingest-cmd:
+    description: "Program that wraps your document pipeline"
+    required: false
+    default: ""
+  ingest-adapter:
+    description: "ES module that wraps your document pipeline, instead of ingest-cmd"
+    required: false
+    default: ""
+  agent-cmd:
+    description: "Program that wraps your agent"
+    required: false
+    default: ""
+  agent-adapter:
+    description: "ES module that wraps your agent, instead of agent-cmd"
+    required: false
+    default: ""
+  output:
+    description: "File for the JSON report"
+    required: false
+    default: "ai-sec-suite.json"
+  fail-under:
+    description: "Fail when the total is lower, or when there is no total. Empty never fails"
+    required: false
+    default: "75"
+  timeout:
+    description: "Seconds allowed per layer"
+    required: false
+    default: "900"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: "22"
+
+    # The five tools come from Git and are built on install, so scripts must stay on.
+    - name: Build
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: npm ci --silent
+
+    - name: Run the suite
+      shell: bash
+      env:
+        CLI: ${{ github.action_path }}/dist/cli.js
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_LAYERS: ${{ inputs.layers }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
+        INPUT_INGEST_CMD: ${{ inputs.ingest-cmd }}
+        INPUT_INGEST_ADAPTER: ${{ inputs.ingest-adapter }}
+        INPUT_AGENT_CMD: ${{ inputs.agent-cmd }}
+        INPUT_AGENT_ADAPTER: ${{ inputs.agent-adapter }}
+        INPUT_OUTPUT: ${{ inputs.output }}
+        INPUT_FAIL_UNDER: ${{ inputs.fail-under }}
+        INPUT_TIMEOUT: ${{ inputs.timeout }}
+      run: bash "$GITHUB_ACTION_PATH/scripts/run-action.sh"
