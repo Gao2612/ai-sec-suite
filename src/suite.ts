@@ -1,3 +1,4 @@
+import path from "node:path";
 import { LAYERS, type Layer } from "./layers.js";
 import { runTool } from "./runTool.js";
 import { countBySeverity, gradeOf, mostSevereFirst, summarize } from "./score.js";
@@ -9,10 +10,12 @@ const DEFAULT_TIMEOUT_MS = 900_000;
 
 export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
   const kind = options.target === undefined ? undefined : kindOf(options.target);
+  // The full path, because the tools start in another folder. It also keeps a name like "-x" from reading as an option.
+  const forTools = kind === undefined || kind === "package" ? options : { ...options, target: path.resolve(options.target as string) };
   const plans = LAYERS.map((layer) => {
     const asked = options.layers?.includes(layer.id);
     if (asked === false) return { layer, plan: { skip: "left out as asked" } };
-    const plan = layer.plan(options, kind);
+    const plan = layer.plan(forTools, kind);
     if (asked && "skip" in plan) throw new UsageError(`The ${layer.id} layer cannot run: ${plan.skip}`);
     return { layer, plan };
   });
@@ -27,7 +30,7 @@ export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
     }
     options.onLayer?.(layer.title, layer.tool);
     try {
-      const report = await runTool(layer.tool, plan.args, { toolsDir: options.toolsDir, timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS });
+      const report = await runTool(layer.tool, plan.args, { toolsDir: options.toolsDir, timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS, isolated: layer.readsTarget });
       const outcome = layer.read(report);
       layers.push(describe(layer, outcome.status, outcome));
     } catch (err) {

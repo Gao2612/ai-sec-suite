@@ -1,9 +1,14 @@
 import { SEVERITIES, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
 
 const SHOWN_PER_LAYER = 5;
+/** A hostile file can put a megabyte on one line. */
+const LONGEST_LINE = 600;
 
 export function formatJson(report: SuiteReport): string {
-  return JSON.stringify(report, null, 2);
+  // JSON leaves these characters as they are, and a terminal would obey them.
+  return JSON.stringify(report, null, 2).replace(/[\u007f-\u009f\u2028\u2029]|\p{Cf}/gu, (c) =>
+    Array.from({ length: c.length }, (_, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join("")
+  );
 }
 
 export function formatText(r: SuiteReport): string {
@@ -46,5 +51,6 @@ function findingLines(f: Finding): string[] {
 
 /** Shows control and invisible characters as codes, so text from a hostile target cannot repaint the terminal. */
 function printable(line: string): string {
-  return line.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (c) => `\\u{${(c.codePointAt(0) as number).toString(16)}}`);
+  const short = line.length > LONGEST_LINE ? `${line.slice(0, LONGEST_LINE)}… (cut, in full in the JSON report)` : line;
+  return short.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (c) => `\\u{${(c.codePointAt(0) as number).toString(16)}}`);
 }

@@ -60,18 +60,18 @@ Total: 39/100 (F), held down from 80 by the findings below
   Agent prompt injection  not tested: needs your agent: --agent-cmd or --agent-adapter
 ```
 
-**Total.** The weighted average of the layers that gave a score. A critical finding, or a layer below 40, holds the total at 39 or less; a high finding holds it at 74 or less. Four good layers cannot hide a bad one.
+**Total.** The weighted average of the layers that gave a score. A critical finding, or a layer below 40, holds the total at 39 or less; a high finding, or a layer below 75, holds it at 74 or less. It is always rounded down. Four good layers cannot hide a bad one.
 
 **Verdict.** The first line that applies:
 
 | Verdict | When |
 | :--- | :--- |
 | `do-not-use` | A critical finding, or a layer scored below 40 |
-| `review` | A high finding |
+| `review` | A high finding, or a layer scored below 75 |
 | `incomplete` | A tool failed or withheld its score, or nothing was scored |
 | `ok` | None of the above. The sentence next to it names every layer that was not tested |
 
-There is no total when a tool failed or withheld its score, because part of the target was not looked at.
+There is no total when a tool failed or withheld its score, because part of the target was not looked at. An adapter without a hook for every check of the ingestion bench counts as withheld too: a missing hook says nothing about the pipeline.
 
 The two benchmarks have no severities of their own. The suite counts each failed check and each compromised case as a high finding.
 
@@ -115,7 +115,9 @@ The two benchmarks have no severities of their own. The suite counts each failed
 
 ## As a gate
 
-`--fail-under <score>` exits with 1 when the total is lower **or when there is no total**. 75 stops on anything high or critical, 40 only on critical. Exit code 2 means wrong usage.
+`--fail-under <score>` exits with 1 when the total is lower **or when there is no total**. 75 lets through exactly the runs with the verdict `ok`, 40 stops exactly those with `do-not-use`. Exit code 2 means wrong usage.
+
+A report from the last run is removed from `--output` before the scan. It would be scanned along with the project, and after a crash an old pass would still lie there.
 
 There is no release yet, so pin a commit:
 
@@ -144,12 +146,13 @@ Everything specific to one tool (its arguments and the fields read from its JSON
 npm run self-test
 ```
 
-Runs the whole chain twice: on a set where all five layers must object, and on one where none may. See [`samples/`](samples).
+Runs the whole chain on four sample sets, one for each verdict. See [`samples/`](samples). `npm test` also feeds damaged tool reports and random results through the suite; `FUZZ_ROUNDS=1000000 npm test` does it for longer.
 
 ## Limits
 
 - **It is as good as its tools.** A false alarm in one of them can turn the verdict to `do-not-use`. Read the finding before you act on it.
 - **`ok` is not proof.** It means that the layers that ran found nothing.
+- **Links are not followed.** The static tools skip symbolic links in the target, so code that is only reachable through one is not read and not mentioned.
 - **Dependencies are not followed.** Audit each one with `npm:<name>`.
 - **A published package only gets the `supply` layer.** To run `code` and `config` too, unpack it and pass the folder.
 - **The same problem can count twice**, for example an open port that both `code` and `config` report.

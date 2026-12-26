@@ -84,6 +84,36 @@ function readLayers(value: string | undefined): LayerId[] | undefined {
   });
 }
 
+/**
+ * Finds out about a wrong --output before the scan and not after it, and
+ * removes the last run's report. That report quotes the problems it found, so
+ * inside the target they would be found again, and after a crash an old pass
+ * would still lie there.
+ */
+function prepareOutput(output: string): void {
+  try {
+    fs.mkdirSync(path.dirname(path.resolve(output)), { recursive: true });
+    if (!fs.existsSync(output)) return fs.accessSync(path.dirname(path.resolve(output)), fs.constants.W_OK);
+    const stat = fs.statSync(output);
+    if (stat.isDirectory()) throw new Error("it is a folder");
+    fs.accessSync(output, fs.constants.W_OK);
+    if (stat.isFile() && isOwnReport(output)) fs.rmSync(output);
+  } catch (err) {
+    throw new UsageError(`Cannot write the report to ${output}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+function isOwnReport(file: string): boolean {
+  const start = Buffer.alloc(100);
+  const fd = fs.openSync(file, "r");
+  try {
+    fs.readSync(fd, start);
+  } finally {
+    fs.closeSync(fd);
+  }
+  return /^(?:ai-sec-suite v\d|\{\s*"tool": "ai-sec-suite")/.test(start.toString("utf8"));
+}
+
 function progress(title: string, tool: string): void {
   console.error(`Checking ${title} with ${tool}`);
 }
@@ -105,6 +135,9 @@ async function main(argv: string[]): Promise<number> {
   if (values["agent-cmd"] !== undefined && values["agent-adapter"] !== undefined) throw new UsageError("Use only one of --agent-cmd and --agent-adapter");
   const failUnder = wholeNumber("fail-under", values["fail-under"], 0, 100);
   const timeout = wholeNumber("timeout", values.timeout, 1, 86_400);
+  for (const name of ["ingest-cmd", "ingest-adapter", "agent-cmd", "agent-adapter", "output", "tools-dir"] as const) {
+    if (values[name]?.trim() === "") throw new UsageError(`--${name} is empty`);
+  }
 
   if (values["self-test"]) {
     const cases = await runSelfTest({ toolsDir: values["tools-dir"], onLayer: progress });
@@ -112,6 +145,7 @@ async function main(argv: string[]): Promise<number> {
     return cases.every((c) => c.problems.length === 0) ? 0 : 1;
   }
 
+  if (output !== undefined) prepareOutput(output);
   const report = await runSuite({
     target: positionals[0],
     layers: readLayers(values.layers),
@@ -128,7 +162,6 @@ async function main(argv: string[]): Promise<number> {
   if (output === undefined) {
     console.log(text);
   } else {
-    fs.mkdirSync(path.dirname(path.resolve(output)), { recursive: true });
     fs.writeFileSync(output, `${text}\n`);
     console.log(formatText(report));
     console.error(`Report written to ${output}`);
@@ -139,6 +172,15 @@ async function main(argv: string[]): Promise<number> {
   console.error(score === null ? "Failing: there is no total to compare" : `Failing: the total is ${score}, below ${failUnder}`);
   return 1;
 }
+
+// Leaving through exit() also stops the tools that are still running.
+process.on("SIGINT", () => process.exit(130));
+process.on("SIGTERM", () => process.exit(143));
+process.on("SIGHUP", () => process.exit(129));
+// A reader that stops early, such as `| head`, must not change the exit code.
+process.stdout.on("error", (err: NodeJS.ErrnoException) => {
+  if (err.code !== "EPIPE") throw err;
+});
 
 main(process.argv.slice(2)).then(
   (code) => {

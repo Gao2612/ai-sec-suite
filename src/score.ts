@@ -1,8 +1,8 @@
 import { SEVERITIES, type Finding, type Grade, type LayerReport, type Severity, type SuiteReport, type Verdict } from "./types.js";
 
-/** A critical finding, or a layer that fails outright, keeps the total under a D. */
+/** A critical finding, or a layer below a D, keeps the total under a D. */
 const CAP_DO_NOT_USE = 39;
-/** A high finding keeps it under a B. */
+/** A high finding, or a layer below a B, keeps it under a B. */
 const CAP_REVIEW = 74;
 
 export function gradeOf(score: number | null): Grade {
@@ -27,19 +27,21 @@ export function summarize(layers: LayerReport[], weights: Record<string, number>
   for (const l of graded) l.weight = Math.round((weights[l.id] / totalWeight) * 1000) / 10;
 
   const bySeverity = countBySeverity(layers.flatMap((l) => l.findings));
-  const failed = graded.filter((l) => (l.score as number) < 40);
+  const below = (limit: number) => graded.filter((l) => (l.score as number) < limit);
   const open = layers.filter((l) => l.status === "ungraded" || l.status === "error");
 
   const reasons: string[] = [];
   let verdict: Verdict;
-  if (bySeverity.critical > 0 || failed.length > 0) {
+  if (bySeverity.critical > 0 || below(40).length > 0) {
     verdict = "do-not-use";
     if (bySeverity.critical > 0) reasons.push(`${plural(bySeverity.critical, "critical finding")} in ${titles(layers.filter((l) => l.bySeverity.critical > 0))}`);
-    const low = failed.filter((l) => l.bySeverity.critical === 0);
+    const low = below(40).filter((l) => l.bySeverity.critical === 0);
     if (low.length > 0) reasons.push(`${titles(low)} scored below 40`);
-  } else if (bySeverity.high > 0) {
+  } else if (bySeverity.high > 0 || below(75).length > 0) {
     verdict = "review";
-    reasons.push(`${plural(bySeverity.high, "high finding")} in ${titles(layers.filter((l) => l.bySeverity.high > 0))}`);
+    if (bySeverity.high > 0) reasons.push(`${plural(bySeverity.high, "high finding")} in ${titles(layers.filter((l) => l.bySeverity.high > 0))}`);
+    const low = below(75).filter((l) => l.bySeverity.high === 0);
+    if (low.length > 0) reasons.push(`${titles(low)} scored below 75`);
   } else {
     verdict = open.length > 0 || graded.length === 0 ? "incomplete" : "ok";
   }
@@ -47,7 +49,8 @@ export function summarize(layers: LayerReport[], weights: Record<string, number>
   else if (graded.length === 0) reasons.push("nothing was scored");
 
   // A total over the rest would hide that something was not looked at.
-  const average = open.length > 0 || graded.length === 0 ? null : Math.round(graded.reduce((sum, l) => sum + (l.score as number) * weights[l.id], 0) / totalWeight);
+  // Rounded down, so that 100 means 100 everywhere and no gate opens by rounding.
+  const average = open.length > 0 || graded.length === 0 ? null : Math.floor(graded.reduce((sum, l) => sum + (l.score as number) * weights[l.id], 0) / totalWeight);
   const cap = verdict === "do-not-use" ? CAP_DO_NOT_USE : verdict === "review" ? CAP_REVIEW : 100;
   const score = average === null ? null : Math.min(average, cap);
 

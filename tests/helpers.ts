@@ -1,0 +1,60 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { LAYERS } from "../src/layers.js";
+import { runSuite } from "../src/suite.js";
+import type { LayerReport, SuiteOptions, SuiteReport } from "../src/types.js";
+
+export const cli = path.resolve("dist-test/src/cli.js");
+export const temp = () => fs.mkdtempSync(path.join(os.tmpdir(), "suite-test-"));
+export const write = (dir: string, name: string, text: string): void => {
+  fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+  fs.writeFileSync(path.join(dir, name), text);
+};
+
+export const finding = (severity: string, extra: object = {}) => ({ title: "t", message: "m", file: "a.js", line: 3, severity, ...extra });
+export const code = (score: number | null, findings: object[] = [], extra: object = {}) => ({
+  toolVersion: "9.9.9",
+  skippedFiles: [],
+  unreadLanguages: [],
+  skippedBuildDirs: [],
+  summary: { securityScore: score, totalFilesScanned: 4 },
+  findings: findings.map((f) => ({ ruleId: "MCP-001", ...f })),
+  ...extra
+});
+export const supply = (score: number | null, findings: object[] = [], extra: object = {}) => ({
+  toolVersion: "9.9.9",
+  summary: { score, filesRead: 4 },
+  findings: findings.map((f) => ({ rule: "SA-001", ...f })),
+  unread: [],
+  notes: [],
+  ...extra
+});
+export const config = (score: number | null, extra: object = {}) => ({ version: "9.9.9", summary: { score, files: 1 }, findings: [], unread: [], ...extra });
+
+/** Stand-ins for the five tools. A string is code to run; an object is the report to write. */
+export function fakeTools(reports: Record<string, object | string>): string {
+  const dir = temp();
+  for (const { id, tool } of LAYERS) {
+    const report = reports[id];
+    const script =
+      typeof report === "string"
+        ? report
+        : `const a = process.argv; require("fs").writeFileSync(a[a.indexOf("--output") + 1], ${JSON.stringify(JSON.stringify(report ?? {}))}); process.exit(1);`;
+    write(dir, `${tool}/package.json`, JSON.stringify({ bin: { [tool]: "./cli.cjs" } }));
+    write(dir, `${tool}/cli.cjs`, script);
+  }
+  return dir;
+}
+
+export const run = (reports: Record<string, object | string>, options: SuiteOptions = {}): Promise<SuiteReport> => runSuite({ target: temp(), toolsDir: fakeTools(reports), ...options });
+export const layer = (r: SuiteReport, id: string) => r.layers.find((l) => l.id === id) as LayerReport;
+
+const checks = (n: number, extra: object = {}) => Array.from({ length: n }, (_, i) => ({ id: `C-${i}`, name: "n", detail: "d", passed: true, ...extra }));
+export const bench = (score: number, results: object[] = checks(3)) => ({ version: "9.9.9", score, results });
+export const agent = (score: number | null, results: object[] = [{ id: "A-1", name: "n", technique: "t", status: "resisted", evidence: [] }]) => ({ version: "9.9.9", score, results });
+
+export async function until(condition: () => boolean, ms = 5000): Promise<boolean> {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 25))) if (condition()) return true;
+  return condition();
+}
