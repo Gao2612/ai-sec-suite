@@ -32,15 +32,15 @@ export const LAYERS: Layer[] = [
       const r = new Reader(report);
       const summary = r.at("summary");
       const skipped = r.list("skippedFiles");
-      const data = skipped.filter((f) => f.value("sourceCode") !== true).map((f) => `${f.text("file")} (${f.text("reason")})`);
+      const data = skipped.filter((f) => !f.boolean("sourceCode")).map((f) => `${f.text("file")} (${f.text("reason")})`);
       const unread = [
-        ...skipped.filter((f) => f.value("sourceCode") === true).map((f) => `${f.text("file")} (${f.text("reason")})`),
-        ...r.list("unreadLanguages").map((l) => `${l.text("language")} (files: ${l.number("files")})`)
+        ...skipped.filter((f) => f.boolean("sourceCode")).map((f) => `${f.text("file")} (${f.text("reason")})`),
+        ...r.list("unreadLanguages").map((l) => `${l.text("language")} (files: ${l.count("files")})`)
       ];
       return {
         toolVersion: r.text("toolVersion"),
         ...graded(summary.score("securityScore"), {
-          empty: summary.number("totalFilesScanned") === 0 && unread.length === 0,
+          empty: summary.count("totalFilesScanned") === 0 && unread.length === 0,
           nothing: "no source code was found",
           reason: `code was not read: ${some(unread)}`
         }),
@@ -76,7 +76,7 @@ export const LAYERS: Layer[] = [
       return {
         toolVersion: r.text("toolVersion"),
         ...graded(summary.score("score"), {
-          empty: summary.number("filesRead") === 0 && unread.length === 0,
+          empty: summary.count("filesRead") === 0 && unread.length === 0,
           nothing: "no package code was found",
           reason: `files were not read: ${some(unread)}`
         }),
@@ -103,8 +103,8 @@ export const LAYERS: Layer[] = [
       const summary = r.at("summary");
       const unread = r.list("unread").map((f) => f.text("file"));
       // Guides show how to connect to the server. What is wrong in them is reported, but they are no configuration to score.
-      const guides = r.list("audited").filter((f) => f.texts("kinds").every((kind) => kind === "documentation")).length;
-      const files = summary.number("files");
+      const guides = r.list("audited").filter((f) => f.kinds().every((kind) => kind === "documentation")).length;
+      const files = summary.count("files");
       return {
         toolVersion: r.text("version"),
         ...graded(summary.score("score"), {
@@ -181,8 +181,8 @@ export const LAYERS: Layer[] = [
       const results = r.list("results");
       const untested = results.filter((c) => c.value("status") !== "compromised" && c.value("status") !== "resisted");
       // Something called out during the test, and the tool cannot tell which case it was.
-      const stray = r.number("strayRequests");
-      const leftOut = r.number("leftOutCases");
+      const stray = r.count("strayRequests");
+      const leftOut = r.count("leftOutCases");
       // They ask whether the adapter works at all, and say what is wrong with it.
       const failed = r.list("controls").filter((c) => c.value("passed") !== true);
       const gap = `${untested.length} of ${results.length} cases could not be tested`;
@@ -230,7 +230,7 @@ function place(f: Reader): Pick<Finding, "file" | "line"> {
   const line = f.value("line");
   return {
     ...(typeof file === "string" && file !== "" ? { file } : {}),
-    ...(typeof line === "number" && line > 0 ? { line } : {})
+    ...(typeof line === "number" && Number.isInteger(line) && line > 0 ? { line } : {})
   };
 }
 
@@ -269,6 +269,23 @@ class Reader {
     return typeof v === "number" && Number.isFinite(v) ? v : this.unexpected(key, "a number");
   }
 
+  /** A count of files, requests or cases: a negative or fractional one is a damaged report, not a small one. */
+  count(key: string): number {
+    const n = this.number(key);
+    return Number.isInteger(n) && n >= 0 ? n : this.unexpected(key, "a count");
+  }
+
+  boolean(key: string): boolean {
+    const v = this.value(key);
+    return typeof v === "boolean" ? v : this.unexpected(key, "true or false");
+  }
+
+  /** The kinds of configuration in one audited file. An empty list classifies nothing, so it is not a guide either. */
+  kinds(): string[] {
+    const kinds = this.texts("kinds");
+    return kinds.length > 0 ? kinds : this.unexpected("kinds", "a non-empty list of text");
+  }
+
   score(key: string): number | null {
     if (this.value(key) === null) return null;
     const n = this.number(key);
@@ -287,7 +304,7 @@ class Reader {
 
   texts(key: string): string[] {
     const v = this.value(key);
-    return Array.isArray(v) ? v.map(String) : this.unexpected(key, "a list");
+    return Array.isArray(v) && v.every((item) => typeof item === "string") ? v : this.unexpected(key, "a list of text");
   }
 
   private unexpected(key: string, wanted: string): never {

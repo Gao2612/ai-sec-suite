@@ -250,3 +250,20 @@ test("an unusable --output is reported before anything runs", () => {
   assert.match(r.stderr, /Cannot write the report/);
   assert.ok(!fs.existsSync(marker));
 });
+
+test("a damaged report cannot hide behind a missing flag, an empty kind list or a negative count", async () => {
+  const cases: [string, Record<string, object>, object][] = [
+    // Without sourceCode, unread code would be filed as a data file and the layer would still be graded.
+    ["code", { code: code(100, [], { skippedFiles: [{ file: "a.ts", reason: "symlink" }] }) }, { layers: ["code"] }],
+    // An empty kinds list classifies nothing; it must not drop the config layer as a guide example.
+    ["config", { config: config(null, { audited: [{ file: "mcp.json", kinds: [] }] }) }, { layers: ["config"] }],
+    ["config", { config: config(100, { audited: [{ file: "mcp.json", kinds: [42] }] }) }, { layers: ["config"] }],
+    ["supply", { supply: supply(100, [], { notes: [null] }) }, { layers: ["supply"] }],
+    // A negative stray-request count is not the same as none.
+    ["agent", { agent: agent(100, undefined, { strayRequests: -1 }) }, { target: undefined, agentCmd: "x" }]
+  ];
+  for (const [id, reports, options] of cases) {
+    const r = await run(reports, options);
+    assert.deepEqual([layer(r, id).status, r.verdict, r.summary.score], ["error", "incomplete", null], id);
+  }
+});
