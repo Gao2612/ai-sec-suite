@@ -35,10 +35,14 @@ inputs:
     description: "ES module that wraps your agent, instead of agent-cmd"
     required: false
     default: ""
-  output:
-    description: "File for the JSON report"
+  format:
+    description: "Format of the report file: json, or sarif for GitHub code scanning"
     required: false
-    default: "ai-sec-suite.json"
+    default: "json"
+  output:
+    description: "Report file. Empty means ai-sec-suite.json or ai-sec-suite.sarif"
+    required: false
+    default: ""
   fail-under:
     description: "Fail when the total is lower, or when there is no total. Empty never fails"
     required: false
@@ -73,6 +77,7 @@ runs:
         INPUT_INGEST_ADAPTER: ${{ inputs.ingest-adapter }}
         INPUT_AGENT_CMD: ${{ inputs.agent-cmd }}
         INPUT_AGENT_ADAPTER: ${{ inputs.agent-adapter }}
+        INPUT_FORMAT: ${{ inputs.format }}
         INPUT_OUTPUT: ${{ inputs.output }}
         INPUT_FAIL_UNDER: ${{ inputs.fail-under }}
         INPUT_TIMEOUT: ${{ inputs.timeout }}

@@ -2,7 +2,8 @@
 # Called by action.yml. Inputs arrive as environment variables, so nothing in them is run as shell code.
 set -euo pipefail
 
-args=(--format json --output "$INPUT_OUTPUT" --timeout "$INPUT_TIMEOUT")
+format="${INPUT_FORMAT:-json}"
+args=(--format "$format" --output "${INPUT_OUTPUT:-ai-sec-suite.$format}" --timeout "$INPUT_TIMEOUT")
 add() { if [ -n "$2" ]; then args+=("$1" "$2"); fi; }
 add --layers "$INPUT_LAYERS"
 add --ingest-cmd "$INPUT_INGEST_CMD"
