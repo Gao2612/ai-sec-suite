@@ -4,6 +4,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { LAYERS } from "./layers.js";
 import { formatJson, formatText } from "./report.js";
+import { formatSarif, type SarifContext } from "./sarif.js";
 import { runSelfTest } from "./selfTest.js";
 import { runSuite } from "./suite.js";
 import { UsageError, type LayerId } from "./types.js";
@@ -31,7 +32,7 @@ Options:
   --agent-adapter <file>      The same as an ES module
   --layers <a,b>              Run only these layers
   --exclude <path>            Handed to the code, supply and config layers (repeatable)
-  --format <text|json>        Report format (default: text)
+  --format <text|json|sarif>  Report format (default: text)
   --output <file>             Write the report to a file and still print it as text
   --fail-under <score>        Exit with 1 when the total is lower, or when there is no total
   --timeout <seconds>         Time allowed per layer (default: 900)
@@ -104,14 +105,20 @@ function prepareOutput(output: string): void {
 }
 
 function isOwnReport(file: string): boolean {
-  const start = Buffer.alloc(100);
+  const start = Buffer.alloc(400);
   const fd = fs.openSync(file, "r");
   try {
     fs.readSync(fd, start);
   } finally {
     fs.closeSync(fd);
   }
-  return /^(?:ai-sec-suite v\d|\{\s*"tool": "ai-sec-suite")/.test(start.toString("utf8"));
+  return /^(?:ai-sec-suite v\d|\{\s*"tool": "ai-sec-suite"|\{\s*"\$schema": "[^"]*sarif[^"]*"[^]*"name": "ai-sec-suite")/.test(start.toString("utf8"));
+}
+
+/** The file behind an adapter. For a command it is the first word that is a file, as in `python3 my_agent.py`. */
+function adapterFile(module: string | undefined, command: string | undefined): string | undefined {
+  const words = module !== undefined ? [module] : (command?.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).map((w) => w.replace(/^(["'])(.*)\1$/, "$2"));
+  return words.find((w) => fs.statSync(w, { throwIfNoEntry: false })?.isFile());
 }
 
 function progress(title: string, tool: string): void {
@@ -129,7 +136,7 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   const { format, output } = values;
-  if (format !== "text" && format !== "json") throw new UsageError(`--format takes text or json, not "${format}"`);
+  if (format !== "text" && format !== "json" && format !== "sarif") throw new UsageError(`--format takes text, json or sarif, not "${format}"`);
   if (positionals.length > 1) throw new UsageError(`Only one target is allowed, and "${positionals[1]}" is a second one`);
   if (values["ingest-cmd"] !== undefined && values["ingest-adapter"] !== undefined) throw new UsageError("Use only one of --ingest-cmd and --ingest-adapter");
   if (values["agent-cmd"] !== undefined && values["agent-adapter"] !== undefined) throw new UsageError("Use only one of --agent-cmd and --agent-adapter");
@@ -158,7 +165,11 @@ async function main(argv: string[]): Promise<number> {
     toolsDir: values["tools-dir"],
     onLayer: progress
   });
-  const text = format === "json" ? formatJson(report) : formatText(report);
+  const context: SarifContext = {
+    cwd: process.cwd(),
+    adapters: { ingestion: adapterFile(values["ingest-adapter"], values["ingest-cmd"]), agent: adapterFile(values["agent-adapter"], values["agent-cmd"]) }
+  };
+  const text = format === "json" ? formatJson(report) : format === "sarif" ? formatSarif(report, context) : formatText(report);
   if (output === undefined) {
     console.log(text);
   } else {

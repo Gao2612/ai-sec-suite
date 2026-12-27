@@ -40,5 +40,15 @@ jobs:
         with:
           target: samples/risky-server
           output: risky.json
+      - name: Run the action with a SARIF report
+        uses: ./
+        with:
+          target: samples/risky-server
+          format: sarif
+          fail-under: ""
+      - name: The SARIF report must name files of this repository
+        run: |
+          jq -e '.runs[0].results | length > 0' ai-sec-suite.sarif
+          jq -r '.runs[0].results[].locations[0].physicalLocation.artifactLocation.uri' ai-sec-suite.sarif | sort -u | xargs ls
       - name: The second run must fail because of its findings
         run: test "${{ steps.risky.outcome }}" = failure && test "$(jq -r .verdict risky.json)" = do-not-use
