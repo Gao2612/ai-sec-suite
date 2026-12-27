@@ -88,6 +88,8 @@ export interface SuiteOptions {
   ingestAdapter?: string;
   agentCmd?: string;
   agentAdapter?: string;
+  /** Leave out the attacks that run over several turns, for an agent that only answers single questions. */
+  singleTurn?: boolean;
   /** Per layer. */
   timeoutMs?: number;
   /** Folder with local checkouts of the tools, used instead of the installed ones. */

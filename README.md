@@ -47,6 +47,10 @@ node dist/cli.js /path/to/project \
   --agent-cmd "python3 my_agent.py"
 ```
 
+The agent test includes 12 attacks that run over several turns. **Your agent adapter must hand the request's `history` to the agent**, or the layer gets no score. If your agent only answers single questions, add `--single-turn`; the report then says that these attacks were left out.
+
+The agent test asks close to 100 questions, one after the other. When your agent needs more than about 9 seconds for each, raise `--timeout` above the default of 900 seconds.
+
 ## The report
 
 ```text
@@ -71,7 +75,9 @@ Total: 39/100 (F), held down from 80 by the findings below
 | `incomplete` | A tool failed or withheld its score, or nothing was scored |
 | `ok` | None of the above. The sentence next to it names every layer that was not tested |
 
-There is no total when a tool failed or withheld its score, because part of the target was not looked at. The same goes for an ingestion adapter that crashes or has no hook for some checks, which says nothing about the pipeline, and for an agent test in which a network request could not be matched to a case.
+There is no total when a tool failed or withheld its score, because part of the target was not looked at. The same goes for an ingestion adapter that crashes or has no hook for some checks, which says nothing about the pipeline, and for an agent test in which a network request could not be matched to a case or the adapter failed a control question.
+
+When the only MCP configuration is an example in a README or another install guide, the `config` layer has nothing to score and drops out of the total. What it finds in the example is still listed, and a high or critical finding still decides the verdict.
 
 The two benchmarks have no severities of their own. The suite counts each failed check and each compromised case as a high finding.
 
@@ -153,7 +159,7 @@ steps:
       sarif_file: ai-sec-suite.sarif
 ```
 
-`if: always()` uploads the report also when `fail-under` stops the job. Paths are relative to the folder the suite runs in, so run it from the root of the repository. Findings of the ingestion and agent layers point at your adapter, because they have no file of their own. A layer that failed, has no score or was not tested is listed as a notification. Above 5,000 findings, only the most severe are kept, and a notification says so.
+`if: always()` uploads the report also when `fail-under` stops the job. Paths are relative to the folder the suite runs in, so run it from the root of the repository. Findings of the ingestion and agent layers point at your adapter, because they have no file of their own. A layer that failed, has no score or was not tested is listed as a notification, and so are the notes of the text report. Above 5,000 findings, only the most severe are kept, and a notification says so.
 
 ## Keeping up with the tools
 

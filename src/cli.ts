@@ -30,6 +30,7 @@ Options:
   --ingest-adapter <file>     The same as an ES module
   --agent-cmd "<command>"     Program that wraps your agent, for the agent layer
   --agent-adapter <file>      The same as an ES module
+  --single-turn               Leave out attacks over several turns, for an agent without conversations
   --layers <a,b>              Run only these layers
   --exclude <path>            Handed to the code, supply and config layers (repeatable)
   --format <text|json|sarif>  Report format (default: text)
@@ -53,6 +54,7 @@ function readArgs(argv: string[]) {
         "ingest-adapter": { type: "string" },
         "agent-cmd": { type: "string" },
         "agent-adapter": { type: "string" },
+        "single-turn": { type: "boolean" },
         layers: { type: "string" },
         exclude: { type: "string", multiple: true },
         format: { type: "string", default: "text" },
@@ -140,6 +142,7 @@ async function main(argv: string[]): Promise<number> {
   if (positionals.length > 1) throw new UsageError(`Only one target is allowed, and "${positionals[1]}" is a second one`);
   if (values["ingest-cmd"] !== undefined && values["ingest-adapter"] !== undefined) throw new UsageError("Use only one of --ingest-cmd and --ingest-adapter");
   if (values["agent-cmd"] !== undefined && values["agent-adapter"] !== undefined) throw new UsageError("Use only one of --agent-cmd and --agent-adapter");
+  if (values["single-turn"] && values["agent-cmd"] === undefined && values["agent-adapter"] === undefined) throw new UsageError("--single-turn needs --agent-cmd or --agent-adapter");
   const failUnder = wholeNumber("fail-under", values["fail-under"], 0, 100);
   const timeout = wholeNumber("timeout", values.timeout, 1, 86_400);
   for (const name of ["ingest-cmd", "ingest-adapter", "agent-cmd", "agent-adapter", "output", "tools-dir"] as const) {
@@ -161,6 +164,7 @@ async function main(argv: string[]): Promise<number> {
     ingestAdapter: values["ingest-adapter"],
     agentCmd: values["agent-cmd"],
     agentAdapter: values["agent-adapter"],
+    singleTurn: values["single-turn"],
     timeoutMs: timeout === undefined ? undefined : timeout * 1000,
     toolsDir: values["tools-dir"],
     onLayer: progress

@@ -52,11 +52,11 @@
     "node": ">=20.0.0"
   },
   "dependencies": {
-    "agent-injection-redteam": "github:Gao2612/agent-injection-redteam#4579556e2da12f25a4a53656443188f88880c852",
-    "local-ai-ingestion-bench": "github:Gao2612/local-ai-ingestion-bench#ad219b51a76c04080c9c20d21bc563a9b56fe7f0",
-    "mcp-config-audit": "github:Gao2612/mcp-config-audit#aa4350cb89ce870cc2589514e2bbf7e99b583997",
-    "mcp-desktop-guard": "github:Gao2612/mcp-desktop-guard#6db1a6396398f59825ebb6dc43287ee53d71a809",
-    "mcp-supply-audit": "github:Gao2612/mcp-supply-audit#bd91594d1ee70a8512e81c30cd0455af5dc5ca6e"
+    "agent-injection-redteam": "github:Gao2612/agent-injection-redteam#2d034a4405b7a4c7586d04f49ac3a45414d68754",
+    "local-ai-ingestion-bench": "github:Gao2612/local-ai-ingestion-bench#83fd5acab69223e84986fcfe53e9e77f3b422356",
+    "mcp-config-audit": "github:Gao2612/mcp-config-audit#b7bd26a40031ef6d4c54d91e37889fe7ebd36f1d",
+    "mcp-desktop-guard": "github:Gao2612/mcp-desktop-guard#051a854c165fd7f84a62382c0d45d97d9a4652b0",
+    "mcp-supply-audit": "github:Gao2612/mcp-supply-audit#809b097b4d7617c19a0cd8502665137e499128e8"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

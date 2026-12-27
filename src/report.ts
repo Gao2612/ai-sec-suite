@@ -39,7 +39,7 @@ function layerLine(l: LayerReport): string {
   const name = l.title.padEnd(24);
   if (l.status === "graded") return `  ${name}${`${l.score}/100 (${l.grade})`.padEnd(14)}${counts(l.bySeverity)}`;
   const label = { ungraded: "no score", empty: "nothing to check", skipped: "not tested", error: "FAILED" }[l.status];
-  const found = l.findings.length > 0 ? `; found so far: ${counts(l.bySeverity)}` : "";
+  const found = l.findings.length > 0 ? `; found ${l.status === "empty" ? "there" : "so far"}: ${counts(l.bySeverity)}` : "";
   return `  ${name}${label}: ${l.reason}${found}`;
 }
 
