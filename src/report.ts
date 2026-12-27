@@ -5,8 +5,12 @@ const SHOWN_PER_LAYER = 5;
 const LONGEST_LINE = 600;
 
 export function formatJson(report: SuiteReport): string {
-  // JSON leaves these characters as they are, and a terminal would obey them.
-  return JSON.stringify(report, null, 2).replace(/[\u007f-\u009f\u2028\u2029]|\p{Cf}/gu, (c) =>
+  return safeJson(report);
+}
+
+/** JSON leaves some hidden characters as they are, and a terminal would obey them. */
+export function safeJson(value: object): string {
+  return JSON.stringify(value, null, 2).replace(/[\u007f-\u009f\u2028\u2029]|\p{Cf}/gu, (c) =>
     Array.from({ length: c.length }, (_, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join("")
   );
 }
@@ -28,7 +32,7 @@ export function formatText(r: SuiteReport): string {
     if (layer.findings.length > SHOWN_PER_LAYER) lines.push(`  and ${layer.findings.length - SHOWN_PER_LAYER} more, all of them in the JSON report`);
     for (const note of layer.notes) lines.push(`  Note: ${note}`);
   }
-  return lines.map(printable).join("\n");
+  return lines.map((l) => printable(l)).join("\n");
 }
 
 function layerLine(l: LayerReport): string {
@@ -50,7 +54,7 @@ function findingLines(f: Finding): string[] {
 }
 
 /** Shows control and invisible characters as codes, so text from a hostile target cannot repaint the terminal. */
-function printable(line: string): string {
-  const short = line.length > LONGEST_LINE ? `${line.slice(0, LONGEST_LINE)}… (cut, in full in the JSON report)` : line;
+export function printable(line: string, longest = LONGEST_LINE): string {
+  const short = line.length > longest ? `${line.slice(0, longest)}… (cut, in full in the JSON report)` : line;
   return short.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (c) => `\\u{${(c.codePointAt(0) as number).toString(16)}}`);
 }

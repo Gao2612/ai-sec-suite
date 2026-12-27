@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { LAYERS } from "../src/layers.js";
 import { formatJson, formatText } from "../src/report.js";
+import { formatSarif } from "../src/sarif.js";
 import { countBySeverity, gradeOf, summarize } from "../src/score.js";
 import type { LayerReport, LayerStatus, SuiteReport } from "../src/types.js";
 import { agent, bench, code, config, finding, supply } from "./helpers.js";
@@ -110,6 +111,8 @@ test(`${ROUNDS} random results never get a verdict or a total that contradicts t
       const report: SuiteReport = { tool: "ai-sec-suite", version: "0", schemaVersion: 1, target: null, timestamp: "", ...result, layers };
       assert.deepEqual(JSON.parse(formatJson(report)), report);
       assert.ok(formatText(report).includes(result.verdictText));
+      const { results } = (JSON.parse(formatSarif(report)) as { runs: { results: unknown[] }[] }).runs[0];
+      assert.equal(results.length, layers.flatMap((l) => l.findings).length);
     }
   }
   assert.equal(seen.size, 4);

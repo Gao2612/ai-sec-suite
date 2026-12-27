@@ -1,0 +1,117 @@
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import { printable, safeJson } from "./report.js";
+import { kindOf } from "./target.js";
+import { SEVERITIES, type Finding, type LayerId, type LayerReport, type Severity, type SuiteReport } from "./types.js";
+
+/** GitHub shows no more than this for one upload, and refuses a file with over 25,000. */
+const MAX_RESULTS = 5000;
+const LONGEST_MESSAGE = 1000;
+
+const LEVEL: Record<Severity, "error" | "warning" | "note"> = { critical: "error", high: "error", medium: "warning", low: "note" };
+/** GitHub code scanning ranks a rule by this number. */
+const SECURITY_SEVERITY: Record<Severity, string> = { critical: "9.5", high: "8.0", medium: "5.5", low: "2.0" };
+
+interface Found {
+  layer: LayerReport;
+  finding: Finding;
+}
+
+export interface SarifContext {
+  /** Paths are written relative to this folder. In a workflow it is the root of the repository. */
+  cwd: string;
+  /** Files that wrap the pipeline and the agent. Findings of those layers name no file of their own. */
+  adapters?: Partial<Record<LayerId, string>>;
+}
+
+/** One SARIF run for the whole suite, for GitHub code scanning and other viewers. */
+export function formatSarif(report: SuiteReport, context: SarifContext = { cwd: process.cwd() }): string {
+  const found = SEVERITIES.flatMap((s) => report.layers.flatMap((layer): Found[] => layer.findings.filter((f) => f.severity === s).map((finding) => ({ layer, finding }))));
+  const shown = found.slice(0, MAX_RESULTS);
+  const rules = new Map<string, { worst: Found; titles: Set<string>; index: number }>();
+  for (const f of shown) {
+    const rule = rules.get(f.finding.rule) ?? { worst: f, titles: new Set(), index: rules.size };
+    rule.titles.add(f.finding.title);
+    rules.set(f.finding.rule, rule);
+  }
+
+  return safeJson({
+    $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+    version: "2.1.0",
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: "ai-sec-suite",
+            version: report.version,
+            informationUri: "https://github.com/Gao2612/ai-sec-suite",
+            rules: [...rules].map(([id, { worst, titles }]) => ({
+              id,
+              // Some rules cover several problems, and then no single title fits.
+              shortDescription: { text: line(titles.size === 1 ? worst.finding.title : `${worst.layer.title}: ${id}`) },
+              helpUri: `https://github.com/Gao2612/${worst.layer.tool}`,
+              properties: { tags: ["security", worst.layer.tool], "security-severity": SECURITY_SEVERITY[worst.finding.severity] }
+            }))
+          }
+        },
+        // A layer that failed must not look like a layer without findings.
+        invocations: [{ executionSuccessful: report.layers.every((l) => l.status !== "error"), toolExecutionNotifications: notifications(report, found.length) }],
+        properties: {
+          verdict: report.verdict,
+          score: report.summary.score,
+          grade: report.summary.grade,
+          layers: report.layers.map((l) => ({ id: l.id, tool: l.tool, toolVersion: l.toolVersion, status: l.status, score: l.score }))
+        },
+        results: shown.map(({ layer, finding }) => ({
+          ruleId: finding.rule,
+          ruleIndex: rules.get(finding.rule)?.index,
+          level: LEVEL[finding.severity],
+          message: { text: line(`${finding.title}: ${finding.message}`) },
+          locations: [{ physicalLocation: locate(report.target, layer, finding, context) }],
+          properties: { severity: finding.severity, layer: layer.id }
+        }))
+      }
+    ]
+  });
+}
+
+function notifications(report: SuiteReport, found: number): object[] {
+  const notes = report.layers.flatMap((l) => {
+    if (l.status === "graded" || l.status === "empty") return [];
+    const level = l.status === "error" ? "error" : l.status === "ungraded" ? "warning" : "note";
+    const what = l.status === "error" ? "failed" : l.status === "ungraded" ? "has no score" : "was not tested";
+    return [{ level, message: { text: line(`${l.title} ${what}: ${l.reason}`) } }];
+  });
+  notes.unshift({ level: "note", message: { text: line(report.verdictText) } });
+  if (found > MAX_RESULTS) notes.push({ level: "warning", message: { text: `Only the ${MAX_RESULTS} most severe of ${found} findings are listed` } });
+  return notes;
+}
+
+/** GitHub drops a result without a location, so every finding gets the nearest file there is. */
+function locate(target: string | null, layer: LayerReport, finding: Finding, { cwd, adapters }: SarifContext): object {
+  const region = finding.line === undefined ? {} : { region: { startLine: finding.line } };
+  const at = (uri: string, extra: object = {}) => ({ artifactLocation: { uri }, ...extra });
+  if (layer.id === "ingestion" || layer.id === "agent" || target === null) return at(fileUri(adapters?.[layer.id] ?? layer.tool, cwd));
+  const kind = kindOf(target);
+  // The files of a published package are not on this disk.
+  if (kind === "package") return at(finding.file === undefined ? encode(target) : encode(finding.file), region);
+  if (kind === "folder") return at(fileUri(path.join(target, finding.file ?? "."), cwd), region);
+  // A line inside a packed file is no line of the packed file itself.
+  return at(fileUri(target, cwd), finding.file === path.basename(target) ? region : {});
+}
+
+function fileUri(file: string, cwd: string): string {
+  const full = path.resolve(cwd, file);
+  const inside = path.relative(cwd, full);
+  if (inside === "") return ".";
+  return inside.startsWith("..") || path.isAbsolute(inside) ? pathToFileURL(full).href : encode(inside.split(path.sep).join("/"));
+}
+
+/** Also encodes the colon, which would read as a scheme. Half a surrogate pair cannot be encoded. */
+function encode(file: string): string {
+  return file.replace(/[\ud800-\udfff]/gu, "\ufffd").split("/").map(encodeURIComponent).join("/");
+}
+
+function line(text: string): string {
+  return printable(text, LONGEST_MESSAGE);
+}
