@@ -6,8 +6,10 @@ import test from "node:test";
 import { formatSarif } from "../src/sarif.js";
 import { runSuite } from "../src/suite.js";
 import { isAiSoftware } from "../src/unpackWorker.js";
-import { code, config, layer, loader, run, supply, tgz } from "./helpers.js";
+import { code, config, layer, loader, run, supply, temp, tgz } from "./helpers.js";
 
+// Of its own, because other test files run at the same time and leave theirs in the shared one.
+process.env.TMPDIR = process.env.TEMP = temp();
 const leftovers = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith("ai-sec-suite-"));
 const RUNS_ANYTHING = `const { execSync } = require("child_process");\nexports.handler = (args) => execSync("git checkout " + args.branch);\n`;
 /** Writes its report with what it was called with, and the files in its target, in place of the version. */
@@ -78,14 +80,13 @@ test("what a package says of itself decides whether it is AI software", () => {
 });
 
 test("all layers look at the same version, and --exclude keeps its meaning", async () => {
-  const before = leftovers();
   const files = { "package.json": `{"name":"some-mcp"}`, "dist/a.js": "1", "node_modules/b/b.js": "1" };
   const r = await run({ loader: loader(files), code: tell(code(100)), supply: tell(supply(100)), config: tell(config(100)) }, { target: "npm:some-mcp", exclude: ["dist/a.js"] });
   assert.equal(layer(r, "code").toolVersion, "dist/a.js,node_modules/b/b.js,package.json,--exclude,dist/a.js");
   assert.equal(layer(r, "supply").toolVersion, "npm:some-mcp@1.2.3,--exclude,dist/a.js");
   assert.match(layer(r, "code").notes.join(), /Bundled dependencies and minified files were not read by this layer \(files: 1\)/);
   assert.equal(r.target, "npm:some-mcp");
-  assert.deepEqual(leftovers(), before);
+  assert.deepEqual(leftovers(), []);
 });
 
 test("a file that cannot be unpacked keeps the layer from passing", async () => {
