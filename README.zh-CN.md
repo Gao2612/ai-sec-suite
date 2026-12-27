@@ -36,8 +36,12 @@ node dist/cli.js . --exclude tests --format json --output report.json
 | 目标 | `code` | `supply` | `config` |
 | :--- | :---: | :---: | :---: |
 | 文件夹 | ✓ | ✓ | ✓ |
-| `npm:<包名>`、`pypi:<包名>`、`.tgz`、`.tar.gz`、`.whl`、`.zip` | | ✓ | |
+| `npm:<包名>`、`pypi:<包名>`、`.tgz`、`.tar.gz`、`.whl`、`.zip` | AI 类软件 | ✓ | ✓ |
 | 其他文件 | | | ✓ |
+
+包会解到临时文件夹里，不安装也不运行。和查项目时不同，这里也会读 `dist/` 和 `build/`，因为发布出来的包，真正运行的代码就在里面。
+
+`code` 层的规则是为 MCP 服务器、Agent 和 AI 应用写的，用在模板引擎这类普通库上会误报。所以查包时，只有包名、关键词或依赖表明它是这类软件，才会跑这一层，否则报告里写成没测。用 `--layers code,supply,config` 可以强制跑。
 
 后两层测的是能跑起来的东西，所以要给一个适配器，有没有目标都行。适配器怎么写，见[文档摄取基准](https://github.com/Gao2612/local-ai-ingestion-bench/blob/main/README.zh-CN.md)和[抗注入红队](https://github.com/Gao2612/agent-injection-redteam/blob/main/README.zh-CN.md)的说明。
 
@@ -147,7 +151,7 @@ npm run self-test
 - **`ok` 不是证明。** 它只表示跑过的那几层没查到问题。
 - **不跟随指向项目外的链接。** 链接后面的代码不会被读到，所以那一层不给分。
 - **不展开查依赖。** 每个依赖可以用 `npm:<包名>` 单独查。
-- **线上的包只跑 `supply` 一层。** 想加上 `code` 和 `config`，先解压，再把文件夹给它。
+- **包里打包过的代码不好判断。** `code` 层的问题可能来自打包进 `dist/` 的第三方库。PyPI 的包，`code` 和 `config` 只读 wheel，`supply` 还会读源码包。
 - **同一个问题可能算两次**，比如对外敞开的端口，`code` 和 `config` 都会报。
 - `--exclude` 原样转给工具，各工具对通配符的理解不同。写普通路径三个都认。
 

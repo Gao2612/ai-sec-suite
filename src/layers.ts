@@ -14,6 +14,8 @@ export interface Layer {
   weight: number;
   /** Reads the target, as opposed to running the user's own adapter. */
   readsTarget: boolean;
+  /** Only reads folders, so the suite unpacks a package for it. */
+  needsUnpacking?: boolean;
   /** The arguments that start the tool, or the reason why it does not run here. */
   plan(options: SuiteOptions, kind: TargetKind | undefined): { args: string[] } | { skip: string };
   /** Reads the tool's JSON report. Throws when a field it relies on is missing. */
@@ -27,6 +29,7 @@ export const LAYERS: Layer[] = [
     tool: "mcp-desktop-guard",
     weight: 25,
     readsTarget: true,
+    needsUnpacking: true,
     plan: (o, kind) => (kind === "folder" ? { args: [o.target as string, ...excludes(o)] } : { skip: needs("a folder with source code", kind) }),
     read(report) {
       const r = new Reader(report);
@@ -97,6 +100,7 @@ export const LAYERS: Layer[] = [
     tool: "mcp-config-audit",
     weight: 20,
     readsTarget: true,
+    needsUnpacking: true,
     plan: (o, kind) => (kind === "folder" || kind === "file" ? { args: [o.target as string, ...excludes(o)] } : { skip: needs("a folder or a configuration file", kind) }),
     read(report) {
       const r = new Reader(report);

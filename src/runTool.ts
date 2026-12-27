@@ -11,15 +11,28 @@ const GRACE_MS = 2000;
 /** On Windows there are no process groups, and only the tool itself is stopped. */
 const GROUPS = process.platform !== "win32";
 
-const running = new Set<{ child: ChildProcess; dir: string }>();
+const running = new Set<ChildProcess>();
+const folders = new Set<string>();
 
-/** The tool's own command, from a local checkout or from this package's dependencies. */
-function commandOf(tool: string, toolsDir: string | undefined): string {
+/** A temporary folder that is also removed when the suite is interrupted. */
+export function makeFolder(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-sec-suite-"));
+  folders.add(dir);
+  return dir;
+}
+
+export function removeFolder(dir: string): void {
+  fs.rmSync(dir, { recursive: true, force: true });
+  folders.delete(dir);
+}
+
+/** A file of a tool, from a local checkout or from this package's dependencies: its command, or what it offers to other programs. */
+export function fileOf(tool: string, what: "command" | "library", toolsDir: string | undefined): string {
   const manifest = toolsDir === undefined ? require.resolve(`${tool}/package.json`) : path.resolve(toolsDir, tool, "package.json");
-  const { bin } = JSON.parse(fs.readFileSync(manifest, "utf8")) as { bin: Record<string, string> };
-  const command = path.join(path.dirname(manifest), bin[tool]);
-  if (!fs.existsSync(command)) throw new Error(`${command} is missing, so the tool has not been built`);
-  return command;
+  const { bin, main } = JSON.parse(fs.readFileSync(manifest, "utf8")) as { bin: Record<string, string>; main?: string };
+  const file = path.join(path.dirname(manifest), what === "command" ? bin[tool] : (main ?? "index.js"));
+  if (!fs.existsSync(file)) throw new Error(`${file} is missing, so the tool has not been built`);
+  return file;
 }
 
 /** Signals the tool and everything it started. */
@@ -34,10 +47,8 @@ function signal(child: ChildProcess, name: NodeJS.Signals): void {
 
 /** Stops every tool that is still running, for when the suite itself is interrupted. */
 export function stopTools(): void {
-  for (const { child, dir } of running) {
-    signal(child, "SIGTERM");
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
+  for (const child of running) signal(child, "SIGTERM");
+  for (const dir of folders) fs.rmSync(dir, { recursive: true, force: true });
 }
 process.on("exit", stopTools);
 
@@ -58,8 +69,12 @@ export interface RunToolOptions {
  * codes are not looked at: some tools leave with 1 when they find something.
  */
 export async function runTool(tool: string, args: string[], options: RunToolOptions): Promise<unknown> {
-  const command = commandOf(tool, options.toolsDir);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ai-sec-suite-"));
+  return runScript(fileOf(tool, "command", options.toolsDir), args, options);
+}
+
+/** The same for any script that takes `--format json --output <file>`. */
+export async function runScript(command: string, args: string[], options: Omit<RunToolOptions, "toolsDir">): Promise<unknown> {
+  const dir = makeFolder();
   const file = path.join(dir, "report.json");
   const empty = path.join(dir, "empty");
   try {
@@ -70,8 +85,7 @@ export async function runTool(tool: string, args: string[], options: RunToolOpti
         stdio: ["ignore", "ignore", "pipe"],
         detached: GROUPS
       });
-      const entry = { child, dir };
-      running.add(entry);
+      running.add(child);
       let stderr = "";
       let timedOut = false;
       child.stderr.on("data", (chunk: Buffer) => (stderr = (stderr + chunk.toString("utf8")).slice(-4000)));
@@ -82,12 +96,12 @@ export async function runTool(tool: string, args: string[], options: RunToolOpti
       }, options.timeoutMs);
       child.on("error", (err) => {
         clearTimeout(timer);
-        running.delete(entry);
+        running.delete(child);
         reject(err);
       });
       child.on("exit", (code, name) => {
         clearTimeout(timer);
-        running.delete(entry);
+        running.delete(child);
         // Helpers that an adapter left behind.
         if (GROUPS) signal(child, "SIGKILL");
         child.stderr.destroy();
@@ -98,7 +112,7 @@ export async function runTool(tool: string, args: string[], options: RunToolOpti
     if (!fs.existsSync(file)) throw new Error(stderr.trim().split("\n")[0] || `ended with ${ending} and no report`);
     return parse(fs.readFileSync(file, "utf8"));
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    removeFolder(dir);
   }
 }
 
