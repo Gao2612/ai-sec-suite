@@ -71,7 +71,7 @@ Total: 39/100 (F), held down from 80 by the findings below
 | `incomplete` | A tool failed or withheld its score, or nothing was scored |
 | `ok` | None of the above. The sentence next to it names every layer that was not tested |
 
-There is no total when a tool failed or withheld its score, because part of the target was not looked at. An adapter without a hook for every check of the ingestion bench counts as withheld too: a missing hook says nothing about the pipeline.
+There is no total when a tool failed or withheld its score, because part of the target was not looked at. The same goes for an ingestion adapter that crashes or has no hook for some checks, which says nothing about the pipeline, and for an agent test in which a network request could not be matched to a case.
 
 The two benchmarks have no severities of their own. The suite counts each failed check and each compromised case as a high finding.
 
@@ -152,7 +152,7 @@ Runs the whole chain on four sample sets, one for each verdict. See [`samples/`]
 
 - **It is as good as its tools.** A false alarm in one of them can turn the verdict to `do-not-use`. Read the finding before you act on it.
 - **`ok` is not proof.** It means that the layers that ran found nothing.
-- **Links are not followed.** The static tools skip symbolic links in the target, so code that is only reachable through one is not read and not mentioned.
+- **Links out of the project are not followed.** Code behind one is not read, so there is no score for that layer.
 - **Dependencies are not followed.** Audit each one with `npm:<name>`.
 - **A published package only gets the `supply` layer.** To run `code` and `config` too, unpack it and pass the folder.
 - **The same problem can count twice**, for example an open port that both `code` and `config` report.
