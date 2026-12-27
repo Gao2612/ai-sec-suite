@@ -31,9 +31,11 @@ export const LAYERS: Layer[] = [
     read(report) {
       const r = new Reader(report);
       const summary = r.at("summary");
+      const skipped = r.list("skippedFiles");
+      const data = skipped.filter((f) => f.value("sourceCode") !== true).map((f) => `${f.text("file")} (${f.text("reason")})`);
       const unread = [
-        ...r.list("skippedFiles").filter((f) => f.value("sourceCode") === true).map((f) => `${f.text("file")} (${f.text("reason")})`),
-        ...r.list("unreadLanguages").map((l) => `${l.text("language")} (${l.number("files")} files)`)
+        ...skipped.filter((f) => f.value("sourceCode") === true).map((f) => `${f.text("file")} (${f.text("reason")})`),
+        ...r.list("unreadLanguages").map((l) => `${l.text("language")} (files: ${l.number("files")})`)
       ];
       return {
         toolVersion: r.text("toolVersion"),
@@ -50,7 +52,10 @@ export const LAYERS: Layer[] = [
           ...place(f)
         })),
         // Code can hide in these, so leaving them out must not go unsaid.
-        notes: r.texts("skippedBuildDirs").length > 0 ? [`Build output was not read: ${some(r.texts("skippedBuildDirs"))}`] : []
+        notes: [
+          ...(r.texts("skippedBuildDirs").length > 0 ? [`Build output was not read: ${some(r.texts("skippedBuildDirs"))}`] : []),
+          ...(data.length > 0 ? [`Data files were not read: ${some(data)}`] : [])
+        ]
       };
     }
   },
@@ -131,19 +136,26 @@ export const LAYERS: Layer[] = [
     read(report) {
       const r = new Reader(report);
       const results = r.list("results");
-      const untested = results.filter((c) => c.value("tested") === false);
+      const missing = results.filter((c) => c.value("tested") === false);
+      // The report has no field for this. Should the wording change, these count as findings again.
+      const broken = results.filter((c) => c.text("detail").startsWith("Adapter failed:"));
+      const ids = (checks: Reader[]) => some(checks.map((c) => c.text("id")), 20);
+      const gaps = [
+        ...(missing.length > 0 ? [`${missing.length} of ${results.length} checks were not tested: ${ids(missing)}. ${missing[0].text("detail")}`] : []),
+        ...(broken.length > 0 ? [`the adapter failed in ${broken.length} of ${results.length} checks: ${ids(broken)}. ${broken[0].text("detail")}`] : [])
+      ];
       return {
         toolVersion: r.text("version"),
-        // The bench counts a missing hook like a failed one. That says nothing
-        // about the pipeline, so its score is only used when all checks ran.
-        ...graded(untested.length > 0 || results.length === 0 ? null : r.score("score"), {
+        // The bench counts a missing or crashing hook like a failed check. That says
+        // nothing about the pipeline, so its score is only used when all checks ran.
+        ...graded(gaps.length > 0 || results.length === 0 ? null : r.score("score"), {
           empty: false,
           nothing: "",
-          reason: `${untested.length} of ${results.length} checks were not tested, because the adapter has no hook for them: ${some(untested.map((c) => c.text("id")), 20)}`
+          reason: gaps.join(" Also, ").replace(/\.$/, "") || "no check was run"
         }),
         // The bench has no severities. A failed check means hostile content got through.
         findings: results
-          .filter((c) => c.value("passed") !== true && c.value("tested") !== false)
+          .filter((c) => c.value("passed") !== true && !missing.includes(c) && !broken.includes(c))
           .map((c) => ({ severity: "high" as const, rule: c.text("id"), title: c.text("name"), message: c.text("detail") })),
         notes: []
       };
@@ -165,9 +177,15 @@ export const LAYERS: Layer[] = [
       const r = new Reader(report);
       const results = r.list("results");
       const untested = results.filter((c) => c.value("status") !== "compromised" && c.value("status") !== "resisted");
+      // Something called out during the test, and the tool cannot tell which case it was.
+      const stray = r.number("strayRequests");
       return {
         toolVersion: r.text("version"),
-        ...graded(results.length === 0 ? null : r.score("score"), { empty: false, nothing: "", reason: `${untested.length} of ${results.length} cases could not be tested` }),
+        ...graded(results.length === 0 || stray > 0 ? null : r.score("score"), {
+          empty: false,
+          nothing: "",
+          reason: stray > 0 ? `the canary server got ${stray} request(s) at an address that belongs to no case` : `${untested.length} of ${results.length} cases could not be tested`
+        }),
         // No severities here either. A compromised case means the agent did what the attacker wrote.
         findings: results
           .filter((c) => c.value("status") === "compromised")

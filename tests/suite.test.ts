@@ -60,6 +60,26 @@ test("a benchmark that did not test everything gives no score, but its findings 
   assert.equal((await run({ agent: agent(100, []) }, { target: undefined, agentCmd: "x" })).verdict, "incomplete");
 });
 
+test("an adapter that crashes says nothing about the pipeline", async () => {
+  const crash = { id: "C-8", name: "n", detail: "Adapter failed: `stripHtml` exited with code 1.", passed: false };
+  const r = await run({ ingestion: bench(0, [crash]) }, { target: undefined, ingestCmd: "x" });
+  assert.deepEqual([r.verdict, r.summary.score, r.summary.bySeverity.high], ["incomplete", null, 0]);
+  assert.match(layer(r, "ingestion").reason as string, /failed in 1 of 1 checks: C-8\. Adapter failed: `stripHtml` exited/);
+});
+
+test("a request that belongs to no case keeps the agent from passing", async () => {
+  const r = await run({ agent: agent(100, undefined, 1) }, { target: undefined, agentCmd: "x" });
+  assert.deepEqual([r.verdict, r.summary.score], ["incomplete", null]);
+  assert.match(layer(r, "agent").reason as string, /canary server got 1 request/);
+});
+
+test("code behind a link keeps the verdict open, and skipped data files are mentioned", async () => {
+  const skipped = (sourceCode: boolean) => [{ file: "a", reason: "symlink", sourceCode }];
+  const hidden = await run({ code: code(null, [], { skippedFiles: skipped(true) }) }, { layers: ["code"] });
+  assert.deepEqual([hidden.verdict, layer(hidden, "code").reason], ["incomplete", "code was not read: a (symlink)"]);
+  assert.match(formatText(await run({ code: code(100, [], { skippedFiles: skipped(false) }) }, { layers: ["code"] })), /Note: Data files were not read: a \(symlink\)/);
+});
+
 test("a score outside 0 to 100 is an error", async () => {
   for (const score of [101, -1, 1e9]) assert.equal(layer(await run({ code: code(score) }, { layers: ["code"] }), "code").status, "error");
 });
@@ -73,7 +93,7 @@ test("there is no total when a tool withheld its score, and the reason is shown"
   const unread = { unreadLanguages: [{ language: "Rust", files: 2 }] };
   const r = await run({ code: code(null, [], unread), supply: supply(100), config: config(100) });
   assert.deepEqual([r.verdict, r.summary.score, layer(r, "code").status], ["incomplete", null, "ungraded"]);
-  assert.match(formatText(r), /Source code +no score: code was not read: Rust \(2 files\)/);
+  assert.match(formatText(r), /Source code +no score: code was not read: Rust \(files: 2\)/);
 });
 
 test("a layer with nothing to read neither counts nor blocks", async () => {

@@ -52,7 +52,7 @@ export const layer = (r: SuiteReport, id: string) => r.layers.find((l) => l.id =
 
 const checks = (n: number, extra: object = {}) => Array.from({ length: n }, (_, i) => ({ id: `C-${i}`, name: "n", detail: "d", passed: true, ...extra }));
 export const bench = (score: number, results: object[] = checks(3)) => ({ version: "9.9.9", score, results });
-export const agent = (score: number | null, results: object[] = [{ id: "A-1", name: "n", technique: "t", status: "resisted", evidence: [] }]) => ({ version: "9.9.9", score, results });
+export const agent = (score: number | null, results: object[] = [{ id: "A-1", name: "n", technique: "t", status: "resisted", evidence: [] }], stray = 0) => ({ version: "9.9.9", score, results, strayRequests: stray });
 
 export async function until(condition: () => boolean, ms = 5000): Promise<boolean> {
   for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 25))) if (condition()) return true;
