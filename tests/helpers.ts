@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { LAYERS } from "../src/layers.js";
 import { runSuite } from "../src/suite.js";
 import type { LayerReport, SuiteOptions, SuiteReport } from "../src/types.js";
@@ -32,6 +33,30 @@ export const supply = (score: number | null, findings: object[] = [], extra: obj
 });
 export const config = (score: number | null, extra: object = {}) => ({ version: "9.9.9", summary: { score, files: 1 }, audited: [{ file: "mcp.json", kinds: ["client-config"] }], findings: [], unread: [], ...extra });
 
+/** An npm package as it comes from the registry. */
+export function tgz(files: Record<string, string>): string {
+  const blocks = Object.entries(files).flatMap(([name, text]) => {
+    const body = Buffer.from(text);
+    const header = Buffer.alloc(512);
+    header.write(`package/${name}`, 0);
+    header.write("0000644\0", 100);
+    header.write(`${body.length.toString(8).padStart(11, "0")}\0`, 124);
+    header.write("        0", 148);
+    header.write("ustar\x0000", 257);
+    header.write(`${header.reduce((a, b) => a + b, 0).toString(8).padStart(6, "0")}\0`, 148);
+    return [header, body, Buffer.alloc((512 - (body.length % 512)) % 512)];
+  });
+  const file = path.join(temp(), "package-1.0.0.tgz");
+  fs.writeFileSync(file, zlib.gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)])));
+  return file;
+}
+
+/** Stand-in for the library of mcp-supply-audit: "downloads" a package that holds these files. */
+export const loader = (files: Record<string, string>, extra: object = {}): string => `exports.loadTarget = async (target) => {
+  const files = new Map(Object.entries(${JSON.stringify(files)}).map(([path, text]) => [path, { path, data: Buffer.from(text) }]));
+  return { target: target + "@1.2.3", notes: [], trees: [{ source: "x.tgz", tooLarge: [], files, ...${JSON.stringify(extra)} }] };
+};`;
+
 /** Stand-ins for the five tools. A string is code to run; an object is the report to write. */
 export function fakeTools(reports: Record<string, object | string>): string {
   const dir = temp();
@@ -43,6 +68,7 @@ export function fakeTools(reports: Record<string, object | string>): string {
         : `const a = process.argv; require("fs").writeFileSync(a[a.indexOf("--output") + 1], ${JSON.stringify(JSON.stringify(report ?? {}))}); process.exit(1);`;
     write(dir, `${tool}/package.json`, JSON.stringify({ bin: { [tool]: "./cli.cjs" } }));
     write(dir, `${tool}/cli.cjs`, script);
+    if (id === "supply") write(dir, `${tool}/index.js`, (reports.loader as string | undefined) ?? loader({ "package.json": `{"name":"some-mcp"}` }));
   }
   return dir;
 }

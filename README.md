@@ -36,8 +36,12 @@ The target decides which layers run:
 | Target | `code` | `supply` | `config` |
 | :--- | :---: | :---: | :---: |
 | A folder | ✓ | ✓ | ✓ |
-| `npm:<name>`, `pypi:<name>`, `.tgz`, `.tar.gz`, `.whl`, `.zip` | | ✓ | |
+| `npm:<name>`, `pypi:<name>`, `.tgz`, `.tar.gz`, `.whl`, `.zip` | AI software | ✓ | ✓ |
 | Any other file | | | ✓ |
+
+A package is unpacked into a temporary folder and never installed or run. Unlike in a project, `dist/` and `build/` are read too, because that is where a published package keeps the code that runs.
+
+The rules of the `code` layer are made for MCP servers, agents and AI apps. On ordinary libraries such as template engines they raise false alarms, so for a package this layer only runs when its name, keywords or dependencies say that it is one. Otherwise the report lists the layer as not tested. `--layers code,supply,config` runs it anyway.
 
 The last two layers test something that runs, so they need an adapter, with or without a target. How to write one is described in the README of [the ingestion bench](https://github.com/Gao2612/local-ai-ingestion-bench#benchmarking-your-own-parser---adapter) and of [the red-team harness](https://github.com/Gao2612/agent-injection-redteam#readme).
 
@@ -183,7 +187,7 @@ Runs the whole chain on four sample sets, one for each verdict. See [`samples/`]
 - **`ok` is not proof.** It means that the layers that ran found nothing.
 - **Links out of the project are not followed.** Code behind one is not read, so there is no score for that layer.
 - **Dependencies are not followed.** Audit each one with `npm:<name>`.
-- **A published package only gets the `supply` layer.** To run `code` and `config` too, unpack it and pass the folder.
+- **Bundled code in a package is hard to judge.** Findings of the `code` layer can come from a library that was bundled into `dist/`. From PyPI, `code` and `config` read the wheel only; `supply` also reads the source archive.
 - **The same problem can count twice**, for example an open port that both `code` and `config` report.
 - `--exclude` is handed on as it is, and the tools read patterns differently. A plain path works in all three.
 

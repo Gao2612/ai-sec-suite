@@ -177,7 +177,8 @@ test("the target decides which layers run", async () => {
   const ran = async (options: SuiteOptions) => (await run({ code: code(100), supply: supply(100), config: config(100) }, options)).layers.filter((l) => l.status !== "skipped").map((l) => l.id);
   assert.deepEqual(await ran({}), ["code", "supply", "config"]);
   assert.deepEqual(await ran({ target: file }), ["config"]);
-  assert.deepEqual(await ran({ target: "npm:left-pad" }), ["supply"]);
+  assert.deepEqual(await ran({ target: "npm:some-mcp" }), ["code", "supply", "config"]);
+  assert.deepEqual(await ran({ target: "npm:some-mcp", layers: ["supply"] }), ["supply"]);
   assert.deepEqual(await ran({ target: undefined, agentCmd: "x" }), ["agent"]);
   assert.deepEqual(await ran({ layers: ["code"] }), ["code"]);
   await assert.rejects(ran({ layers: ["agent"] }), /agent layer cannot run: needs your agent/);
