@@ -132,6 +132,29 @@ There is no release yet, so pin a commit:
 
 The action prints the report and writes the JSON to `ai-sec-suite.json`.
 
+### GitHub code scanning
+
+`--format sarif` writes one SARIF 2.1.0 file for the whole suite, so the findings show up in the Security tab and on pull requests:
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+
+steps:
+  - uses: actions/checkout@v4
+  - uses: Gao2612/ai-sec-suite@<commit-sha>
+    with:
+      target: "."
+      format: sarif
+  - uses: github/codeql-action/upload-sarif@v4
+    if: always()
+    with:
+      sarif_file: ai-sec-suite.sarif
+```
+
+`if: always()` uploads the report also when `fail-under` stops the job. Paths are relative to the folder the suite runs in, so run it from the root of the repository. Findings of the ingestion and agent layers point at your adapter, because they have no file of their own. A layer that failed, has no score or was not tested is listed as a notification. Above 5,000 findings, only the most severe are kept, and a notification says so.
+
 ## Keeping up with the tools
 
 Each tool is pinned to a commit in `package.json`. To move to a newer one, change the commit, run `npm install`, then `npm test` and `npm run self-test`.
@@ -157,7 +180,6 @@ Runs the whole chain on four sample sets, one for each verdict. See [`samples/`]
 - **A published package only gets the `supply` layer.** To run `code` and `config` too, unpack it and pass the folder.
 - **The same problem can count twice**, for example an open port that both `code` and `config` report.
 - `--exclude` is handed on as it is, and the tools read patterns differently. A plain path works in all three.
-- No SARIF yet. The single tools have it, except `mcp-supply-audit`.
 
 ## License
 

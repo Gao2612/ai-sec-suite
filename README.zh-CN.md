@@ -96,6 +96,29 @@ JSON 的字段见[英文说明](README.md#json)。
 
 Action 会打印报告，并把 JSON 写到 `ai-sec-suite.json`。
 
+### GitHub 代码扫描
+
+`--format sarif` 会把整套结果写成一份 SARIF 2.1.0 文件，这样问题会显示在仓库的 Security 页和 PR 上：
+
+```yaml
+permissions:
+  contents: read
+  security-events: write
+
+steps:
+  - uses: actions/checkout@v4
+  - uses: Gao2612/ai-sec-suite@<commit-sha>
+    with:
+      target: "."
+      format: sarif
+  - uses: github/codeql-action/upload-sarif@v4
+    if: always()
+    with:
+      sarif_file: ai-sec-suite.sarif
+```
+
+加上 `if: always()`，被 `fail-under` 拦下时也会上传报告。文件路径相对于运行时所在的文件夹，所以请在仓库根目录运行。文档摄取和 Agent 两层的问题没有自己的文件，会指向你的适配器。失败、没有分数或没测的层会写成通知。问题超过 5000 条时只保留最严重的，并用通知说明。
+
 ## 跟着工具升级
 
 每个工具在 `package.json` 里固定到一个提交。要升级就改提交号，跑 `npm install`，再跑 `npm test` 和 `npm run self-test`。
@@ -121,7 +144,6 @@ npm run self-test
 - **线上的包只跑 `supply` 一层。** 想加上 `code` 和 `config`，先解压，再把文件夹给它。
 - **同一个问题可能算两次**，比如对外敞开的端口，`code` 和 `config` 都会报。
 - `--exclude` 原样转给工具，各工具对通配符的理解不同。写普通路径三个都认。
-- 还不支持 SARIF。单个工具里除了 `mcp-supply-audit` 都支持。
 
 ## 许可证
 
