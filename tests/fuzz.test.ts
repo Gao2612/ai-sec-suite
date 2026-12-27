@@ -22,9 +22,9 @@ function random(seed: number): () => number {
 const REPORTS: Record<string, object[]> = {
   code: [code(60, [finding("critical"), finding("medium")]), code(null, [], { unreadLanguages: [{ language: "Rust", files: 1 }] })],
   supply: [supply(20, [finding("x", { level: "high" }), finding("x", { level: "notice" })]), supply(null, [], { unread: [{ file: "a.so", reason: "compiled" }] })],
-  config: [config(52, { findings: [{ severity: "high", ruleId: "CA-001", title: "t", evidence: "e", why: "w", file: "a", line: 1 }] }), config(null, { unread: [{ file: "a" }] })],
+  config: [config(52, { findings: [{ severity: "high", ruleId: "CA-001", title: "t", evidence: "e", why: "w", file: "a", line: 1 }] }), config(null, { unread: [{ file: "a" }] }), config(null, { audited: [{ file: "README.md", kinds: ["documentation"] }] })],
   ingestion: [bench(50, [{ id: "I", name: "n", detail: "d", passed: false }, { id: "J", name: "n", detail: "d", passed: true }])],
-  agent: [agent(0, [{ id: "A", name: "n", technique: "t", status: "compromised", evidence: ["e"] }]), agent(null, [{ id: "A", name: "n", technique: "t", status: "not_tested", evidence: [] }])]
+  agent: [agent(0, [{ id: "A", name: "n", technique: "t", status: "compromised", evidence: ["e"] }]), agent(null, [{ id: "A", name: "n", technique: "t", status: "not_tested", evidence: [] }], { leftOutCases: 1, controls: [{ id: "K", name: "n", passed: false, detail: "d" }] })]
 };
 const JUNK: unknown[] = [null, true, false, "", "x", "critical", "\u001b[2J", 0, -1, 101, 1e308, [], {}, [null], [[]], { a: 1 }, "__proto__"];
 

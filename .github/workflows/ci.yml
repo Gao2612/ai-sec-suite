@@ -32,7 +32,11 @@ jobs:
         uses: ./
         with:
           target: samples/clean-server
+          agent-adapter: samples/adapters/guarded-agent.mjs
+          single-turn: "true"
           output: clean.json
+      - name: The report must say that the conversations were left out
+        run: jq -e '[.layers[].notes[]] | any(contains("--single-turn"))' clean.json
       - name: Run the action on the risky sample
         id: risky
         continue-on-error: true

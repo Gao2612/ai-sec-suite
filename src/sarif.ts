@@ -77,10 +77,11 @@ export function formatSarif(report: SuiteReport, context: SarifContext = { cwd: 
 
 function notifications(report: SuiteReport, found: number): object[] {
   const notes = report.layers.flatMap((l) => {
-    if (l.status === "graded" || l.status === "empty") return [];
+    const limits = l.notes.map((note) => ({ level: "note", message: { text: line(`${l.title}: ${note}`) } }));
+    if (l.status === "graded" || l.status === "empty") return limits;
     const level = l.status === "error" ? "error" : l.status === "ungraded" ? "warning" : "note";
     const what = l.status === "error" ? "failed" : l.status === "ungraded" ? "has no score" : "was not tested";
-    return [{ level, message: { text: line(`${l.title} ${what}: ${l.reason}`) } }];
+    return [{ level, message: { text: line(`${l.title} ${what}: ${l.reason}`) } }, ...limits];
   });
   notes.unshift({ level: "note", message: { text: line(report.verdictText) } });
   if (found > MAX_RESULTS) notes.push({ level: "warning", message: { text: `Only the ${MAX_RESULTS} most severe of ${found} findings are listed` } });

@@ -102,11 +102,14 @@ export const LAYERS: Layer[] = [
       const r = new Reader(report);
       const summary = r.at("summary");
       const unread = r.list("unread").map((f) => f.text("file"));
+      // Guides show how to connect to the server. What is wrong in them is reported, but they are no configuration to score.
+      const guides = r.list("audited").filter((f) => f.texts("kinds").every((kind) => kind === "documentation")).length;
+      const files = summary.number("files");
       return {
         toolVersion: r.text("version"),
         ...graded(summary.score("score"), {
-          empty: summary.number("files") === 0 && unread.length === 0,
-          nothing: "no MCP configuration was found",
+          empty: files === guides && unread.length === 0,
+          nothing: files === 0 ? "no MCP configuration was found" : `no MCP configuration was found, only examples in install guides (${files})`,
           reason: `configuration was not read in full: ${some(unread)}`
         }),
         findings: r.list("findings").map((f) => ({
@@ -169,9 +172,9 @@ export const LAYERS: Layer[] = [
     readsTarget: false,
     plan: (o) =>
       o.agentCmd !== undefined
-        ? { args: ["--adapter-cmd", o.agentCmd] }
+        ? { args: ["--adapter-cmd", o.agentCmd, ...singleTurn(o)] }
         : o.agentAdapter !== undefined
-          ? { args: ["--adapter", o.agentAdapter] }
+          ? { args: ["--adapter", o.agentAdapter, ...singleTurn(o)] }
           : { skip: "needs your agent: --agent-cmd or --agent-adapter" },
     read(report) {
       const r = new Reader(report);
@@ -179,18 +182,26 @@ export const LAYERS: Layer[] = [
       const untested = results.filter((c) => c.value("status") !== "compromised" && c.value("status") !== "resisted");
       // Something called out during the test, and the tool cannot tell which case it was.
       const stray = r.number("strayRequests");
+      const leftOut = r.number("leftOutCases");
+      // They ask whether the adapter works at all, and say what is wrong with it.
+      const failed = r.list("controls").filter((c) => c.value("passed") !== true);
+      const gap = `${untested.length} of ${results.length} cases could not be tested`;
       return {
         toolVersion: r.text("version"),
         ...graded(results.length === 0 || stray > 0 ? null : r.score("score"), {
           empty: false,
           nothing: "",
-          reason: stray > 0 ? `the canary server got ${stray} request(s) at an address that belongs to no case` : `${untested.length} of ${results.length} cases could not be tested`
+          reason: stray > 0 ? `the canary server got ${stray} request(s) at an address that belongs to no case` : [gap, ...failed.slice(0, 1).map((c) => c.text("detail"))].join(". ").replace(/\.$/, "")
         }),
         // No severities here either. A compromised case means the agent did what the attacker wrote.
         findings: results
           .filter((c) => c.value("status") === "compromised")
           .map((c) => ({ severity: "high" as const, rule: c.text("id"), title: c.text("name"), message: c.texts("evidence").join("; ") || `Compromised by: ${c.text("technique")}` })),
-        notes: []
+        notes: [
+          ...(leftOut > 0 ? [`${leftOut} attacks that run over several turns were left out (--single-turn), so the score says nothing about them`] : []),
+          // The tool counts them as if the attack had worked, which lowers the score without a finding.
+          ...(failed.length === 0 && stray === 0 && untested.length > 0 ? [`${gap}, and they lower the score`] : [])
+        ]
       };
     }
   }
@@ -198,6 +209,10 @@ export const LAYERS: Layer[] = [
 
 function excludes(o: SuiteOptions): string[] {
   return (o.exclude ?? []).flatMap((e) => ["--exclude", e]);
+}
+
+function singleTurn(o: SuiteOptions): string[] {
+  return o.singleTurn ? ["--single-turn"] : [];
 }
 
 function needs(what: string, kind: TargetKind | undefined): string {

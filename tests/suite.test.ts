@@ -5,8 +5,10 @@ import path from "node:path";
 import test from "node:test";
 import { LAYERS } from "../src/layers.js";
 import { formatJson, formatText } from "../src/report.js";
+import { formatSarif } from "../src/sarif.js";
+import { runSuite } from "../src/suite.js";
 import type { SuiteOptions, SuiteReport } from "../src/types.js";
-import { agent, bench, cli, code, config, fakeTools, finding, layer, run, supply, temp } from "./helpers.js";
+import { agent, bench, cli, code, config, fakeTools, finding, layer, run, supply, temp, write } from "./helpers.js";
 
 test("the weights add up to 100", () => {
   assert.equal(LAYERS.reduce((sum, l) => sum + l.weight, 0), 100);
@@ -68,7 +70,7 @@ test("an adapter that crashes says nothing about the pipeline", async () => {
 });
 
 test("a request that belongs to no case keeps the agent from passing", async () => {
-  const r = await run({ agent: agent(100, undefined, 1) }, { target: undefined, agentCmd: "x" });
+  const r = await run({ agent: agent(100, undefined, { strayRequests: 1 }) }, { target: undefined, agentCmd: "x" });
   assert.deepEqual([r.verdict, r.summary.score], ["incomplete", null]);
   assert.match(layer(r, "agent").reason as string, /canary server got 1 request/);
 });
@@ -97,13 +99,53 @@ test("there is no total when a tool withheld its score, and the reason is shown"
 });
 
 test("a layer with nothing to read neither counts nor blocks", async () => {
-  const r = await run({ code: code(80), supply: supply(null, [], { summary: { score: null, filesRead: 0 } }), config: config(null, { summary: { score: null, files: 0 } }) });
+  const r = await run({ code: code(80), supply: supply(null, [], { summary: { score: null, filesRead: 0 } }), config: config(null, { summary: { score: null, files: 0 }, audited: [] }) });
   assert.deepEqual([r.verdict, r.summary.score, layer(r, "config").status], ["ok", 80, "empty"]);
+});
+
+test("examples in an install guide are no configuration to score, but what is wrong in them counts", async () => {
+  const guide = { file: "README.md", kinds: ["documentation"] };
+  const found = (severity: string) => [{ severity, ruleId: "CA-005", title: "t", evidence: "e", why: "w", file: "README.md", line: 1 }];
+  const good = { code: code(100), supply: supply(100) };
+  const mild = await run({ ...good, config: config(null, { audited: [guide], findings: found("medium") }) });
+  assert.deepEqual([mild.verdict, mild.summary.score, layer(mild, "config").status], ["ok", 100, "empty"]);
+  assert.match(formatText(mild), /MCP configuration +nothing to check: .*only examples in install guides \(1\); found there: 1 medium/);
+  const bad = await run({ ...good, config: config(null, { audited: [guide], findings: found("critical") }) });
+  assert.deepEqual([bad.verdict, bad.summary.score], ["do-not-use", 39]);
+  // A configuration that could not be read still leaves the answer open.
+  const unread = await run({ ...good, config: config(null, { audited: [guide], unread: [{ file: "mcp.json", reason: "broken" }] }) });
+  assert.deepEqual([unread.verdict, layer(unread, "config").status], ["incomplete", "ungraded"]);
+});
+
+test("--single-turn reaches the agent test, and the report says what was left out", async () => {
+  const script = `const a = process.argv; require("fs").writeFileSync(a[a.indexOf("--output") + 1], JSON.stringify({ ...${JSON.stringify(agent(100))}, leftOutCases: a.includes("--single-turn") ? 12 : 0 }));`;
+  const options = { target: undefined, agentCmd: "x" };
+  assert.deepEqual(layer(await run({ agent: script }, options), "agent").notes, []);
+  const r = await run({ agent: script }, { ...options, singleTurn: true });
+  assert.match(formatText(r), /Note: 12 attacks that run over several turns were left out/);
+  assert.match(formatSarif(r, { cwd: temp(), adapters: {} }), /12 attacks that run over several turns were left out/);
+});
+
+test("an agent that never sees the earlier turns gets no score, and a hint how to fix it", async () => {
+  const dir = temp();
+  write(dir, "forgets.mjs", `import { guardedAgent } from ${JSON.stringify(import.meta.resolve("agent-injection-redteam"))};\nexport default (request) => guardedAgent.run({ ...request, history: [] });`);
+  const options = { agentAdapter: path.join(dir, "forgets.mjs") };
+  const r = await runSuite(options);
+  assert.deepEqual([r.verdict, r.summary.score, r.summary.bySeverity.high], ["incomplete", null, 0]);
+  assert.match(layer(r, "agent").reason as string, /^12 of 72 cases could not be tested\. .*Pass `history` on.*--single-turn/);
+  const single = await runSuite({ ...options, singleTurn: true });
+  assert.deepEqual([single.verdict, single.summary.score, layer(single, "agent").notes.length], ["ok", 100, 1]);
+});
+
+test("cases that could not be tested are mentioned when they only lower the score", async () => {
+  const results = ["resisted", "error"].map((status, i) => ({ id: `A-${i}`, name: "n", technique: "t", status, evidence: [] }));
+  const r = await run({ agent: agent(50, results) }, { target: undefined, agentCmd: "x" });
+  assert.deepEqual(layer(r, "agent").notes, ["1 of 2 cases could not be tested, and they lower the score"]);
 });
 
 test("nothing scored at all is not a pass", async () => {
   const none = { score: null, securityScore: null, totalFilesScanned: 0, filesRead: 0, files: 0 };
-  const r = await run({ code: code(null, [], { summary: none }), supply: supply(null, [], { summary: none }), config: config(null, { summary: none }) });
+  const r = await run({ code: code(null, [], { summary: none }), supply: supply(null, [], { summary: none }), config: config(null, { summary: none, audited: [] }) });
   assert.deepEqual([r.verdict, r.summary.score], ["incomplete", null]);
 });
 
@@ -112,7 +154,7 @@ test("a tool that crashes, hangs, or changes its report ends as an error, never 
     {
       code: `console.error("boom"); process.exit(3);`,
       supply: "setTimeout(() => {}, 60000);",
-      config: { version: "9.9.9", summary: { points: 100, files: 1 }, findings: [], unread: [] }
+      config: { version: "9.9.9", summary: { points: 100, files: 1 }, audited: [], findings: [], unread: [] }
     },
     { timeoutMs: 1500 }
   );
@@ -175,6 +217,7 @@ test("--fail-under decides the exit code, and wrong usage is 2", () => {
   assert.equal(status({ ...good, code: "process.exit(3);" }, "--fail-under", "0"), 1);
   assert.equal(status(good, "--fail-under", "x"), 2);
   assert.equal(status(good, "--layers", "nope"), 2);
+  assert.equal(status(good, "--single-turn"), 2);
 });
 
 test("--output writes the JSON and still prints the text", () => {

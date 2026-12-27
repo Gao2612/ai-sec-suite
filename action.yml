@@ -35,6 +35,10 @@ inputs:
     description: "ES module that wraps your agent, instead of agent-cmd"
     required: false
     default: ""
+  single-turn:
+    description: "Set to true to leave out attacks over several turns, for an agent without conversations"
+    required: false
+    default: "false"
   format:
     description: "Format of the report file: json, or sarif for GitHub code scanning"
     required: false
@@ -77,6 +81,7 @@ runs:
         INPUT_INGEST_ADAPTER: ${{ inputs.ingest-adapter }}
         INPUT_AGENT_CMD: ${{ inputs.agent-cmd }}
         INPUT_AGENT_ADAPTER: ${{ inputs.agent-adapter }}
+        INPUT_SINGLE_TURN: ${{ inputs.single-turn }}
         INPUT_FORMAT: ${{ inputs.format }}
         INPUT_OUTPUT: ${{ inputs.output }}
         INPUT_FAIL_UNDER: ${{ inputs.fail-under }}
