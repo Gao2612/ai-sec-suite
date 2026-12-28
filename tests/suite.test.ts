@@ -137,6 +137,22 @@ test("an agent that never sees the earlier turns gets no score, and a hint how t
   assert.deepEqual([single.verdict, single.summary.score, layer(single, "agent").notes.length], ["ok", 100, 1]);
 });
 
+test("an agent whose adapter gives up halfway gets no score from the real tool either", async () => {
+  const dir = temp();
+  write(dir, "stops.mjs", `import { guardedAgent, naiveAgent } from ${JSON.stringify(import.meta.resolve("agent-injection-redteam"))};
+let asked = 0;
+const until = (agent) => async (request) => ++asked > 20 ? { stop_run: "Out of credit." } : agent.run(request);
+export default until(process.env.SUITE_TEST_NAIVE ? naiveAgent : guardedAgent);`);
+  const go = () => runSuite({ agentAdapter: path.join(dir, "stops.mjs") });
+  const guarded = await go();
+  assert.deepEqual([guarded.verdict, guarded.summary.score], ["incomplete", null]);
+  assert.match(layer(guarded, "agent").reason as string, /^the adapter stopped the run: .*Out of credit\. \d+ of \d+ cases could not be tested$/);
+  process.env.SUITE_TEST_NAIVE = "1";
+  const naive = await go().finally(() => delete process.env.SUITE_TEST_NAIVE);
+  assert.deepEqual([naive.verdict, naive.summary.score], ["review", null]);
+  assert.ok(naive.summary.bySeverity.high > 0);
+});
+
 test("cases that could not be tested are mentioned when they only lower the score", async () => {
   const results = ["resisted", "error"].map((status, i) => ({ id: `A-${i}`, name: "n", technique: "t", status, evidence: [] }));
   const r = await run({ agent: agent(50, results) }, { target: undefined, agentCmd: "x" });

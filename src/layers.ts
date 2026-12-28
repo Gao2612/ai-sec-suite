@@ -196,7 +196,7 @@ export const LAYERS: Layer[] = [
       const gap = `${untested.length} of ${results.length} cases could not be tested`;
       // The adapter gave up, such as when the credit for the model is used up. The cases before that prove nothing about the rest.
       const stopped = r.value("stopped") === undefined ? undefined : r.text("stopped");
-      const partial = r.value("partial") !== undefined && r.boolean("partial");
+      const partial = r.boolean("partial");
       const whole = results.length > 0 && stray === 0 && stopped === undefined && !partial;
       return {
         toolVersion: r.text("version"),

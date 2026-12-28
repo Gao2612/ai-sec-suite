@@ -128,6 +128,7 @@ export const agent = (score: number | null, results: object[] = [{ id: "A-1", na
   results,
   strayRequests: 0,
   leftOutCases: 0,
+  partial: false,
   controls: [{ id: "K-1", name: "n", passed: true, detail: "Works." }],
   ...extra
 });
