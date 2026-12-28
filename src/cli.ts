@@ -19,7 +19,8 @@ Usage:
 
 Target:
   <folder>                    An MCP server, agent or AI app
-  <file>                      An MCP configuration file, or a .tgz, .tar.gz, .whl or .zip package
+  <file>                      An MCP configuration file, a .tgz, .tar.gz, .whl or .zip package,
+                              or an MCP bundle (.mcpb, .dxt)
   npm:<name>, pypi:<name>     A published package. It is downloaded and read, never installed
 
 Layers:
