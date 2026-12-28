@@ -1,9 +1,20 @@
-import { SEVERITIES, type Finding, type LayerReport, type Overlap } from "./types.js";
+import { SEVERITIES, type Finding, type LayerReport, type Overlap, type Place } from "./types.js";
+
+/** Every place that a finding is about. */
+export function placesOf({ file, line, alsoAt = [] }: Finding): Place[] {
+  return [...(file === undefined || line === undefined ? [] : [{ file, line }]), ...alsoAt];
+}
 
 /** A finding with the layer it comes from. */
 export interface Sighting {
   layer: LayerReport;
   finding: Finding;
+}
+
+/** A line, and what is reported there. */
+export interface Shared {
+  place: Place;
+  sightings: Sighting[];
 }
 
 /**
@@ -12,29 +23,31 @@ export interface Sighting {
  * but whether it is the same one is for the reader to say. So nothing is
  * removed: every layer keeps its findings, and no score depends on this.
  */
-export function overlapsOf(layers: LayerReport[]): Sighting[][] {
-  const lines = new Map<string, Sighting[]>();
+export function overlapsOf(layers: LayerReport[]): Shared[] {
+  const lines = new Map<string, Shared>();
   for (const layer of layers) {
     for (const finding of layer.findings) {
-      if (finding.file === undefined || finding.line === undefined) continue;
-      const key = `${finding.line}:${finding.file}`;
-      const line = lines.get(key);
-      if (line === undefined) lines.set(key, [{ layer, finding }]);
-      else line.push({ layer, finding });
+      for (const place of placesOf(finding)) {
+        const key = `${place.line}:${place.file}`;
+        const shared = lines.get(key) ?? { place, sightings: [] };
+        // A place that is listed twice still is one.
+        if (shared.sightings.at(-1)?.finding !== finding) shared.sightings.push({ layer, finding });
+        lines.set(key, shared);
+      }
     }
   }
   const rank = ({ finding }: Sighting) => SEVERITIES.indexOf(finding.severity);
   return [...lines.values()]
-    .filter((line) => line.some((s) => s.layer !== line[0].layer))
-    .map((line) => line.sort((a, b) => rank(a) - rank(b)))
-    .sort((a, b) => rank(a[0]) - rank(b[0]));
+    .filter(({ sightings }) => sightings.some((s) => s.layer !== sightings[0].layer))
+    .map(({ place, sightings }) => ({ place, sightings: sightings.sort((a, b) => rank(a) - rank(b)) }))
+    .sort((a, b) => rank(a.sightings[0]) - rank(b.sightings[0]));
 }
 
 /** What the JSON report says about them. */
 export function describeOverlaps(layers: LayerReport[]): Overlap[] {
-  return overlapsOf(layers).map((line) => ({
-    file: line[0].finding.file as string,
-    line: line[0].finding.line as number,
-    findings: line.map(({ layer, finding }) => ({ layer: layer.id, severity: finding.severity, rule: finding.rule }))
+  return overlapsOf(layers).map(({ place, sightings }) => ({
+    file: place.file,
+    line: place.line,
+    findings: sightings.map(({ layer, finding }) => ({ layer: layer.id, severity: finding.severity, rule: finding.rule }))
   }));
 }

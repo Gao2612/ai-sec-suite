@@ -122,6 +122,7 @@ The two benchmarks have no severities of their own. The suite counts each failed
       "bySeverity": { "critical": 1, "high": 2, "medium": 0, "low": 0 },
       "findings": [
         { "severity": "critical", "rule": "MCP-001", "title": "…", "message": "…", "file": "src/a.ts", "line": 8 }
+        // "alsoAt": [{ "file": "…", "line": 6 }] when the same code stands elsewhere too, such as in a second module format
       ],
       "notes": []
     }

@@ -69,3 +69,27 @@ test("a finding never moves to a place that the report cuts off", async () => {
   assert.equal(count(shown, "Same line"), 3);
   assert.match(shown, /and 19992 more[^]*3 listed under source code, which reports the same lines/);
 });
+
+test("a finding that stands in two module formats meets the other layer at both", async () => {
+  const both = (extra: object = {}) => at("high", 3, { title: "Twice", file: "cjs/a.js", alsoAt: [{ file: "esm/a.js", line: 4 }], ...extra });
+  const seen = (file: string, line: number, level: string, title: string) => other(level, line, { file, title });
+  const r = await run({ code: code(80, [both()]), supply: supply(50, [seen("cjs/a.js", 3, "high", "In cjs"), seen("esm/a.js", 4, "high", "In esm"), seen("esm/a.js", 5, "high", "Next line")]), config: config(100) });
+  assert.deepEqual(r.overlaps.map((o) => [o.file, o.line, o.findings.length]), [["cjs/a.js", 3, 2], ["esm/a.js", 4, 2]]);
+  assert.deepEqual(layer(r, "code").findings[0].alsoAt, [{ file: "esm/a.js", line: 4 }]);
+  const text = formatText(r);
+  assert.match(text, /Twice {2}cjs\/a\.js:3\n.*\n {6}Also in esm\/a\.js:4\n {6}Same line, package supply chain: .*In cjs\n.*\n {6}Same line, package supply chain: .*In esm\n/);
+  assert.match(text, /2 listed under source code/);
+  for (const title of ["Twice", "In cjs", "In esm", "Next line"]) assert.equal(count(text, title), 1, title);
+  const { results } = (JSON.parse(formatSarif(r)) as { runs: { results: { message: { text: string } }[] }[] }).runs[0];
+  assert.equal(results.length, 4);
+  assert.match(results[0].message.text, /^Twice \(also in esm\/a\.js:4; same line: SA-001 of package supply chain\): /);
+
+  // It stands under the worse one of the first place, so what is milder at the second stays where it is.
+  const chain = await run({ code: code(80, [both()]), supply: supply(20, [seen("cjs/a.js", 3, "critical", "Worse"), seen("esm/a.js", 4, "low", "Milder")]), config: config(100) });
+  const shown = formatText(chain);
+  for (const title of ["Twice", "Worse", "Milder"]) assert.equal(count(shown, title), 1, title);
+
+  // Its own copy is not another layer, and a damaged list is an error.
+  assert.deepEqual((await run({ code: code(80, [both(), both({ file: "esm/a.js", line: 4, alsoAt: [] })]), supply: supply(100), config: config(100) })).overlaps, []);
+  for (const alsoAt of ["esm/a.js", [{ file: "a.js" }], [7]]) assert.equal(layer(await run({ code: code(80, [both({ alsoAt })]), supply: supply(100), config: config(100) }), "code").status, "error");
+});

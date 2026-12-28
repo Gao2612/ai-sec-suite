@@ -24,6 +24,13 @@ export interface Finding {
   message: string;
   file?: string;
   line?: number;
+  /** Where else the same code stands, such as in a second module format. It counts once. */
+  alsoAt?: Place[];
+}
+
+export interface Place {
+  file: string;
+  line: number;
 }
 
 /** What a tool's own report comes down to. */

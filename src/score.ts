@@ -78,7 +78,7 @@ function sentence(verdict: Verdict, reasons: string[], layers: LayerReport[]): s
 /** Two layers that report one line can make a single problem look like two, so the sentence says so. */
 function found(severity: Severity, layers: LayerReport[]): string {
   const count = layers.reduce((sum, l) => sum + l.bySeverity[severity], 0);
-  const shared = overlapsOf(layers).filter((line) => new Set(line.filter((s) => s.finding.severity === severity).map((s) => s.layer)).size > 1).length;
+  const shared = overlapsOf(layers).filter(({ sightings }) => new Set(sightings.filter((s) => s.finding.severity === severity).map((s) => s.layer)).size > 1).length;
   const where = titles(layers.filter((l) => l.bySeverity[severity] > 0));
   return `${plural(count, `${severity} finding`)} in ${where}${shared > 0 ? ` (${plural(shared, "line")} reported by more than one of them)` : ""}`;
 }

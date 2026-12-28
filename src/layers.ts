@@ -52,7 +52,8 @@ export const LAYERS: Layer[] = [
           rule: f.text("ruleId"),
           title: f.text("title"),
           message: f.text("message"),
-          ...place(f)
+          ...place(f),
+          ...(f.value("alsoAt") === undefined ? {} : { alsoAt: f.list("alsoAt").map((p) => ({ file: p.text("file"), line: p.count("line") })) })
         })),
         // Code can hide in these, so leaving them out must not go unsaid.
         notes: [

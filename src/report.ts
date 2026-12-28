@@ -61,7 +61,12 @@ function counts(by: Record<Severity, number>): string {
 
 function findingLines(f: Finding): string[] {
   const where = f.file === undefined ? "" : `  ${f.file}${f.line === undefined ? "" : `:${f.line}`}`;
-  return [`  [${f.severity.toUpperCase()}] ${f.rule} ${f.title}${where}`, `      ${f.message}`];
+  return [`  [${f.severity.toUpperCase()}] ${f.rule} ${f.title}${where}`, `      ${f.message}`, ...(f.alsoAt?.length ? [`      Also ${elsewhere(f)}`] : [])];
+}
+
+/** The other places of a finding, in a few words. */
+export function elsewhere({ alsoAt = [] }: Finding): string {
+  return `in ${alsoAt.slice(0, 2).map((p) => `${p.file}:${p.line}`).join(", ")}${alsoAt.length > 2 ? ` and ${alsoAt.length - 2} more` : ""}`;
 }
 
 function sameLine({ layer, finding: f }: Sighting): string[] {
@@ -77,10 +82,13 @@ function together(layers: LayerReport[]): { under: Map<Finding, Sighting[]>; mov
   const shown = new Set(layers.flatMap((l) => l.findings.slice(0, SHOWN_PER_LAYER)));
   const under = new Map<Finding, Sighting[]>();
   const moved = new Map<Finding, LayerReport>();
-  for (const [first, ...rest] of overlapsOf(layers)) {
-    if (!shown.has(first.finding)) continue;
-    const others = rest.filter((s) => s.layer !== first.layer).slice(0, SHOWN_PER_LINE);
-    under.set(first.finding, others);
+  for (const { sightings: [first, ...rest] } of overlapsOf(layers)) {
+    // One that stands under another has nobody under it, and the other way round.
+    if (!shown.has(first.finding) || moved.has(first.finding)) continue;
+    const known = under.get(first.finding) ?? [];
+    const others = rest.filter((s) => s.layer !== first.layer && !moved.has(s.finding) && !under.has(s.finding)).slice(0, SHOWN_PER_LINE - known.length);
+    if (others.length === 0) continue;
+    under.set(first.finding, [...known, ...others]);
     for (const { finding } of others) moved.set(finding, first.layer);
   }
   return { under, moved };
