@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { printable, safeJson } from "./report.js";
@@ -66,7 +67,7 @@ export function formatSarif(report: SuiteReport, context: SarifContext = { cwd: 
           ruleId: finding.rule,
           ruleIndex: rules.get(finding.rule)?.index,
           level: LEVEL[finding.severity],
-          message: { text: line(`${finding.title}: ${finding.message}`) },
+          message: { text: line(`${finding.title}${insideOf(report.target, layer, finding)}: ${finding.message}`) },
           locations: [{ physicalLocation: locate(report.target, layer, finding, context) }],
           properties: { severity: finding.severity, layer: layer.id }
         }))
@@ -96,9 +97,30 @@ function locate(target: string | null, layer: LayerReport, finding: Finding, { c
   const kind = kindOf(target);
   // The files of a published package are not on this disk.
   if (kind === "package") return at(finding.file === undefined ? encode(target) : encode(finding.file), region);
-  if (kind === "folder") return at(fileUri(path.join(target, finding.file ?? "."), cwd), region);
+  if (kind === "folder") {
+    const file = finding.file ?? ".";
+    const outer = archiveOf(target, file);
+    return at(fileUri(path.join(target, outer ?? file), cwd), outer === undefined ? region : {});
+  }
   // A line inside a packed file is no line of the packed file itself.
   return at(fileUri(target, cwd), finding.file === path.basename(target) ? region : {});
+}
+
+/** The archive in a folder that holds a file such as `lib/a.zip!/index.js`. Undefined when that is a file of its own. */
+function archiveOf(folder: string, file: string): string | undefined {
+  if (!file.includes("!/") || fs.existsSync(path.join(folder, file))) return undefined;
+  for (let at = file.indexOf("!/"); at >= 0; at = file.indexOf("!/", at + 1)) {
+    if (fs.statSync(path.join(folder, file.slice(0, at)), { throwIfNoEntry: false })?.isFile()) return file.slice(0, at);
+  }
+  return undefined;
+}
+
+/** Names the file in the message when the location can only point to the archive around it. */
+function insideOf(target: string | null, layer: LayerReport, { file, line: at }: Finding): string {
+  if (target === null || file === undefined || layer.id === "ingestion" || layer.id === "agent") return "";
+  const kind = kindOf(target);
+  const packed = kind === "folder" ? archiveOf(target, file) !== undefined : kind !== "package" && file !== path.basename(target);
+  return packed ? ` in ${file}${at === undefined ? "" : `, line ${at}`}` : "";
 }
 
 function fileUri(file: string, cwd: string): string {
