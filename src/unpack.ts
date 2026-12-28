@@ -2,8 +2,9 @@ import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { fileOf, makeFolder, removeFolder, runScript, type RunToolOptions } from "./runTool.js";
-import type { LayerId, ToolOutcome } from "./types.js";
-import type { UnpackReport } from "./unpackWorker.js";
+import { mostSevereFirst } from "./score.js";
+import type { Finding, LayerId, ToolOutcome } from "./types.js";
+import type { UnpackReport, View } from "./unpackWorker.js";
 
 /**
  * Folders that the tools pass over, because in a project they hold generated
@@ -14,17 +15,18 @@ const PASSED_OVER = /^(?:dist|dist-test|build|out|target|vendor|coverage|\.next|
 
 /** What a package looks like to the tools that only read folders. */
 export interface Unpacked {
-  folder: string;
+  /** Every way in which the package unpacks, the usual one first. The tools have to read all of them. */
+  views: View[];
   /** The target with the exact version that was unpacked. */
   target: string;
   /** Says of itself that it is an MCP server, an agent or an AI app. */
   aiSoftware: boolean;
-  /** The name a path of the package has in `folder`. */
+  /** The name a path of the package has in the folders. */
   rename(file: string): string;
   /** Gives the files in a tool's report their real names back. */
   restore(report: unknown): unknown;
-  /** Adds what the tool cannot know: which files it never got to see. */
-  complete(layer: LayerId, outcome: ToolOutcome): ToolOutcome;
+  /** Puts the outcomes for all views together, and adds which files the tool never got to see. */
+  complete(layer: LayerId, outcomes: ToolOutcome[], exclude?: string[]): ToolOutcome;
   remove(): void;
 }
 
@@ -43,12 +45,12 @@ export async function unpack(target: string, options: Omit<RunToolOptions, "isol
     const worker = path.join(path.dirname(fileURLToPath(import.meta.url)), "unpackWorker.js");
     const report = (await runScript(worker, [loader, target, folder, mark], { timeoutMs: options.timeoutMs, isolated: true })) as UnpackReport;
     return {
-      folder,
+      views: report.views,
       target: report.target,
       aiSoftware: report.aiSoftware,
       rename,
-      restore: (r) => JSON.parse(JSON.stringify(r).replaceAll(`${folder}${path.sep}`, "").replaceAll(mark, "")) as unknown,
-      complete: (layer, outcome) => complete(layer, outcome, report),
+      restore: (r) => JSON.parse(report.views.reduce((text, view) => text.replaceAll(`${view.folder}${path.sep}`, ""), JSON.stringify(r)).replaceAll(mark, "")) as unknown,
+      complete: (layer, outcomes, exclude = []) => complete(layer, combine(outcomes, report.views), report, exclude),
       remove: () => removeFolder(folder)
     };
   } catch (err) {
@@ -64,8 +66,48 @@ export function renamed(file: string, mark: string): string {
     .join("/");
 }
 
-function complete(layer: LayerId, outcome: ToolOutcome, { missing, bundled, source, others }: UnpackReport): ToolOutcome {
-  const relevant = missing.filter((file) => (layer === "code" ? /\.(?:[cm]?[jt]sx?|pyw?|go|sh|bash|html?|vue)$/i : /\.(?:jsonc?|json5|ya?ml|toml|mdx?|mcpb|dxt)$|dockerfile/i).test(file));
+/** One outcome for all views: the worst of them, with each problem named once. */
+export function combine(outcomes: ToolOutcome[], views: View[]): ToolOutcome {
+  const [usual] = outcomes;
+  if (outcomes.length === 1) return usual;
+  const key = (f: Finding) => JSON.stringify([f.severity, f.rule, f.title, f.file, f.line]);
+  const findings = [...usual.findings];
+  const known = new Set(findings.map(key));
+  outcomes.forEach((outcome, i) => {
+    if (i === 0) return;
+    for (const f of outcome.findings) {
+      const { moved, copies } = views[i];
+      const at = f.file !== undefined && Object.hasOwn(moved, f.file) ? { ...f, file: moved[f.file] } : f;
+      const shown = f.file !== undefined && copies.includes(f.file) ? { ...f, file: `${f.file} (another copy)` } : at;
+      if (known.has(key(shown))) continue;
+      known.add(key(shown));
+      findings.push(shown);
+    }
+  });
+  const open = outcomes.find((o) => o.status === "ungraded");
+  const scores = outcomes.flatMap((o) => (o.score === null ? [] : [o.score]));
+  return {
+    toolVersion: usual.toolVersion,
+    ...(open !== undefined
+      ? { status: "ungraded" as const, score: null, reason: open.reason }
+      : scores.length > 0
+        ? { status: "graded" as const, score: Math.min(...scores) }
+        : { status: "empty" as const, score: null, reason: usual.reason }),
+    findings: mostSevereFirst(findings),
+    notes: [...new Set(outcomes.flatMap((o) => o.notes)), `The archive holds different files under one name. This layer read it in all ${views.length} ways in which it can unpack`]
+  };
+}
+
+const CODE = /\.(?:[cm]?[jt]sx?|pyw?|go|sh|bash|html?|vue)$/i;
+const CONFIGURATION = /\.(?:jsonc?|json5|ya?ml|toml|mdx?|mcpb|dxt)$|dockerfile/i;
+
+function complete(layer: LayerId, outcome: ToolOutcome, { missing, bundled, source, others }: UnpackReport, exclude: string[]): ToolOutcome {
+  const left = exclude.map((e) => e.replace(/^\.\/|\/+$/g, "")).filter((e) => e !== "");
+  const relevant = missing
+    .filter(({ file }) => !left.some((e) => file === e || file.startsWith(`${e}/`)))
+    // What the archive hides can be anything, unless its name says that it belongs to the other layer.
+    .filter(({ file, reason }) => (layer === "code" ? CODE.test(file) || (reason !== undefined && !CONFIGURATION.test(file)) : CONFIGURATION.test(file) || (reason !== undefined && !path.posix.extname(file))))
+    .map(({ file, reason }) => (reason === undefined ? file : `${file} (${reason})`));
   const built = outcome.findings.filter((f) => (f.severity === "critical" || f.severity === "high") && f.file?.split("/").some((part) => PASSED_OVER.test(part))).length;
   const notes = [
     ...outcome.notes,

@@ -7,8 +7,10 @@ import { renamed } from "./unpack.js";
 export interface UnpackReport {
   target: string;
   aiSoftware: boolean;
-  /** Files of the package that are not in the folder. */
-  missing: string[];
+  /** Files of the package that are not in the folder. With a reason when the archive itself is at fault. */
+  missing: { file: string; reason?: string }[];
+  /** The folders that were written, the usual one first. */
+  views: View[];
   /** Files in node_modules, and minified ones. The source scanner passes over both. */
   bundled: number;
   /** The archive that was unpacked, and the ones that came with it. */
@@ -16,10 +18,29 @@ export interface UnpackReport {
   others: string[];
 }
 
+/**
+ * One way in which the archive unpacks. There are several when it holds
+ * different files under one name, and then it depends on the tool or the disk
+ * which of them you get.
+ */
+export interface View {
+  folder: string;
+  /** Files that stand elsewhere in the usual view, with their place there. */
+  moved: Record<string, string>;
+  /** Files that hold something else than the usual one of that name. */
+  copies: string[];
+}
+
 /** The part of mcp-supply-audit's `loadTarget` that is used here. */
 interface Loaded {
   target: string;
-  trees: { source: string; files: Map<string, { data: Buffer }>; tooLarge: string[] }[];
+  trees: {
+    source: string;
+    files: Map<string, { data: Buffer }>;
+    tooLarge: string[];
+    unread?: { file: string; reason: string }[];
+    others?: { files: Map<string, { data: Buffer }> }[];
+  }[];
 }
 
 type Files = Loaded["trees"][number]["files"];
@@ -31,25 +52,60 @@ async function main(loader: string, target: string, folder: string, mark: string
   const [tree, ...others] = loaded.trees;
   const report: UnpackReport = {
     target: loaded.target,
-    aiSoftware: isAiSoftware(tree.files),
-    missing: [...tree.tooLarge],
+    aiSoftware: [tree, ...(tree.others ?? [])].some((view) => isAiSoftware(view.files)),
+    missing: [...tree.tooLarge.map((file) => ({ file })), ...(tree.unread ?? []).map(({ file, reason }) => ({ file, reason }))],
+    views: [],
     bundled: [...tree.files.keys()].filter((f) => /(?:^|\/)node_modules\/|\.min\.[cm]?js$/i.test(f)).length,
     source: path.basename(tree.source),
     others: others.map((t) => path.basename(t.source))
   };
-  for (const [name, { data }] of tree.files) {
-    const file = path.resolve(folder, renamed(name, mark));
-    try {
-      if (!file.startsWith(folder + path.sep)) throw new Error("outside the folder");
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      // Never over another file: two names can be one on this disk, and the first would go unread.
-      fs.writeFileSync(file, data, { flag: "wx" });
-    } catch (err) {
-      if (["ENOSPC", "EDQUOT", "EROFS"].includes((err as NodeJS.ErrnoException).code ?? "")) throw err;
-      report.missing.push(name);
+  /** Where each content was written first, and its name in the usual view. */
+  const written = new Map<Buffer, { file: string; name?: string }>();
+  for (const [i, { files }] of [tree, ...(tree.others ?? [])].entries()) {
+    const view: View = { folder: path.join(folder, String(i)), moved: {}, copies: [] };
+    fs.mkdirSync(view.folder);
+    for (const [name, { data }] of files) {
+      const file = path.resolve(view.folder, renamed(name, mark));
+      const before = written.get(data);
+      try {
+        if (!file.startsWith(view.folder + path.sep)) throw new Error("outside the folder");
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        write(file, data, before?.file);
+        if (before === undefined) written.set(data, { file, ...(i === 0 ? { name } : {}) });
+      } catch (err) {
+        if (["ENOSPC", "EDQUOT", "EROFS"].includes((err as NodeJS.ErrnoException).code ?? "")) throw err;
+        if (!report.missing.some((m) => m.file === name)) report.missing.push({ file: name });
+      }
+      if (i > 0 && tree.files.get(name)?.data !== data) {
+        if (before?.name !== undefined) view.moved[name] = before.name;
+        else if (tree.files.has(name)) view.copies.push(name);
+      }
     }
+    report.views.push(view);
   }
   fs.writeFileSync(output, JSON.stringify(report));
+}
+
+/** Views share most of their files, so a content that is on the disk already is only linked. */
+function write(file: string, data: Buffer, same: string | undefined): void {
+  try {
+    if (same !== undefined) return fs.linkSync(same, file);
+  } catch (err) {
+    // Some disks have no links, and a file can only have so many.
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") return refuse(file, data);
+  }
+  try {
+    // Never over another file: two names can be one on this disk, and the first would go unread.
+    fs.writeFileSync(file, data, { flag: "wx" });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    refuse(file, data);
+  }
+}
+
+/** Two names that are one on this disk do no harm when both hold the same. */
+function refuse(file: string, data: Buffer): void {
+  if (!fs.statSync(file).isFile() || !fs.readFileSync(file).equals(data)) throw new Error("another file is in its place");
 }
 
 /** Frameworks for MCP servers, agents and AI apps, and Electron, which desktop AI apps are built on. */

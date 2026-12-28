@@ -39,7 +39,7 @@ The target decides which layers run:
 | `npm:<name>`, `pypi:<name>`, `.tgz`, `.tar.gz`, `.whl`, `.zip` | AI software | ✓ | ✓ |
 | Any other file | | | ✓ |
 
-A package is unpacked into a temporary folder and never installed or run. Unlike in a project, `dist/` and `build/` are read too, because that is where a published package keeps the code that runs.
+A package is unpacked into a temporary folder and never installed or run. Unlike in a project, `dist/` and `build/` are read too, because that is where a published package keeps the code that runs. An archive can hold different files under one name, and which one you get depends on the tool that unpacks it. All of them are read, and the worst result counts.
 
 The rules of the `code` layer are made for MCP servers, agents and AI apps. On ordinary libraries such as template engines they raise false alarms, so for a package this layer only runs when its name, keywords or dependencies say that it is one. Otherwise the report lists the layer as not tested. `--layers code,supply,config` runs it anyway.
 
