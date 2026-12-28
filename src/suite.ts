@@ -1,5 +1,6 @@
 import path from "node:path";
 import { LAYERS, type Layer } from "./layers.js";
+import { describeOverlaps } from "./overlaps.js";
 import { runTool } from "./runTool.js";
 import { countBySeverity, gradeOf, mostSevereFirst, summarize } from "./score.js";
 import { kindOf } from "./target.js";
@@ -77,7 +78,8 @@ export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
     target: options.target ?? null,
     timestamp: new Date().toISOString(),
     ...summarize(layers, Object.fromEntries(LAYERS.map((l) => [l.id, l.weight]))),
-    layers
+    layers,
+    overlaps: describeOverlaps(layers)
   };
 }
 

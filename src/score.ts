@@ -1,3 +1,4 @@
+import { overlapsOf } from "./overlaps.js";
 import { SEVERITIES, type Finding, type Grade, type LayerReport, type Severity, type SuiteReport, type Verdict } from "./types.js";
 
 /** A critical finding, or a layer below a D, keeps the total under a D. */
@@ -34,12 +35,12 @@ export function summarize(layers: LayerReport[], weights: Record<string, number>
   let verdict: Verdict;
   if (bySeverity.critical > 0 || below(40).length > 0) {
     verdict = "do-not-use";
-    if (bySeverity.critical > 0) reasons.push(`${plural(bySeverity.critical, "critical finding")} in ${titles(layers.filter((l) => l.bySeverity.critical > 0))}`);
+    if (bySeverity.critical > 0) reasons.push(found("critical", layers));
     const low = below(40).filter((l) => l.bySeverity.critical === 0);
     if (low.length > 0) reasons.push(`${titles(low)} scored below 40`);
   } else if (bySeverity.high > 0 || below(75).length > 0) {
     verdict = "review";
-    if (bySeverity.high > 0) reasons.push(`${plural(bySeverity.high, "high finding")} in ${titles(layers.filter((l) => l.bySeverity.high > 0))}`);
+    if (bySeverity.high > 0) reasons.push(found("high", layers));
     const low = below(75).filter((l) => l.bySeverity.high === 0);
     if (low.length > 0) reasons.push(`${titles(low)} scored below 75`);
   } else {
@@ -74,7 +75,15 @@ function sentence(verdict: Verdict, reasons: string[], layers: LayerReport[]): s
   return untested.length > 0 ? `${text} Not tested: ${titles(untested)}.` : text;
 }
 
-function titles(layers: LayerReport[]): string {
+/** Two layers that report one line can make a single problem look like two, so the sentence says so. */
+function found(severity: Severity, layers: LayerReport[]): string {
+  const count = layers.reduce((sum, l) => sum + l.bySeverity[severity], 0);
+  const shared = overlapsOf(layers).filter((line) => new Set(line.filter((s) => s.finding.severity === severity).map((s) => s.layer)).size > 1).length;
+  const where = titles(layers.filter((l) => l.bySeverity[severity] > 0));
+  return `${plural(count, `${severity} finding`)} in ${where}${shared > 0 ? ` (${plural(shared, "line")} reported by more than one of them)` : ""}`;
+}
+
+export function titles(layers: LayerReport[]): string {
   return layers.map((l) => l.title.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())).join(", ");
 }
 

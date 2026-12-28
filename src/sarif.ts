@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { overlapsOf } from "./overlaps.js";
 import { printable, safeJson } from "./report.js";
+import { titles } from "./score.js";
 import { kindOf } from "./target.js";
 import { SEVERITIES, type Finding, type LayerId, type LayerReport, type Severity, type SuiteReport } from "./types.js";
 
@@ -36,6 +38,15 @@ export function formatSarif(report: SuiteReport, context: SarifContext = { cwd: 
     rules.set(f.finding.rule, rule);
   }
 
+  // Every finding keeps its own result, since each can be dismissed on its own.
+  const alsoHere = new Map<Finding, string>();
+  for (const line of overlapsOf(report.layers)) {
+    for (const layer of new Set(line.map((s) => s.layer))) {
+      const others = line.filter((s) => s.layer !== layer).slice(0, 3).map((s) => `${s.finding.rule} of ${titles([s.layer])}`);
+      for (const s of line) if (s.layer === layer) alsoHere.set(s.finding, ` (same line: ${others.join(", ")})`);
+    }
+  }
+
   return safeJson({
     $schema: "https://json.schemastore.org/sarif-2.1.0.json",
     version: "2.1.0",
@@ -67,7 +78,7 @@ export function formatSarif(report: SuiteReport, context: SarifContext = { cwd: 
           ruleId: finding.rule,
           ruleIndex: rules.get(finding.rule)?.index,
           level: LEVEL[finding.severity],
-          message: { text: line(`${finding.title}${insideOf(report.target, layer, finding)}: ${finding.message}`) },
+          message: { text: line(`${finding.title}${insideOf(report.target, layer, finding)}${alsoHere.get(finding) ?? ""}: ${finding.message}`) },
           locations: [{ physicalLocation: locate(report.target, layer, finding, context) }],
           properties: { severity: finding.severity, layer: layer.id }
         }))

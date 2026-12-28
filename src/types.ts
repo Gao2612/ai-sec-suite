@@ -75,6 +75,15 @@ export interface SuiteReport {
     bySeverity: Record<Severity, number>;
   };
   layers: LayerReport[];
+  /** Lines that more than one layer reports. All of these findings are also in `layers`. */
+  overlaps: Overlap[];
+}
+
+/** One line of the target, and what several layers report there. The most severe comes first. */
+export interface Overlap {
+  file: string;
+  line: number;
+  findings: { layer: LayerId; severity: Severity; rule: string }[];
 }
 
 export interface SuiteOptions {
