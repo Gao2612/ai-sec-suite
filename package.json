@@ -56,7 +56,7 @@
     "local-ai-ingestion-bench": "github:Gao2612/local-ai-ingestion-bench#c0c1049a69da15e8dd701d40ccb66bb04a92f0e8",
     "mcp-config-audit": "github:Gao2612/mcp-config-audit#7a63560ff486531bab77a4ccdee97eea46738e40",
     "mcp-desktop-guard": "github:Gao2612/mcp-desktop-guard#68e747ed64f4a70391570067c7b942cc99455c23",
-    "mcp-supply-audit": "github:Gao2612/mcp-supply-audit#c9c0b28244bfe8f67ff0254cdc4f28b54be01631"
+    "mcp-supply-audit": "github:Gao2612/mcp-supply-audit#c8d49a27b9206abc08d911948ed74cc8369acf26"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
