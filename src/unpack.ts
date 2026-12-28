@@ -83,7 +83,8 @@ export function combine(outcomes: ToolOutcome[], views: View[]): ToolOutcome {
     if (i === 0) return;
     for (const f of outcome.findings) {
       const { moved, copies } = views[i];
-      const at = f.file !== undefined && Object.hasOwn(moved, f.file) ? { ...f, file: moved[f.file] } : f;
+      const usualName = (file: string) => (Object.hasOwn(moved, file) ? moved[file] : file);
+      const at = { ...f, ...(f.file !== undefined ? { file: usualName(f.file) } : {}), ...(f.alsoAt !== undefined ? { alsoAt: f.alsoAt.map((p) => ({ ...p, file: usualName(p.file) })) } : {}) };
       const shown = f.file !== undefined && copies.includes(f.file) ? { ...f, file: `${f.file} (another copy)` } : at;
       if (known.has(key(shown))) continue;
       known.add(key(shown));

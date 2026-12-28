@@ -1,7 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { printable, safeJson } from "./report.js";
+import { overlapsOf } from "./overlaps.js";
+import { elsewhere, printable, safeJson } from "./report.js";
+import { titles } from "./score.js";
 import { kindOf } from "./target.js";
 import { SEVERITIES, type Finding, type LayerId, type LayerReport, type Severity, type SuiteReport } from "./types.js";
 
@@ -36,6 +38,19 @@ export function formatSarif(report: SuiteReport, context: SarifContext = { cwd: 
     rules.set(f.finding.rule, rule);
   }
 
+  // Every finding keeps its own result, since each can be dismissed on its own.
+  const others = new Map<Finding, Set<string>>();
+  for (const { sightings } of overlapsOf(report.layers)) {
+    for (const layer of new Set(sightings.map((s) => s.layer))) {
+      const names = sightings.filter((s) => s.layer !== layer).slice(0, 3).map((s) => `${s.finding.rule} of ${titles([s.layer])}`);
+      for (const { finding } of sightings.filter((s) => s.layer === layer)) others.set(finding, new Set([...(others.get(finding) ?? []), ...names]));
+    }
+  }
+  const alsoHere = (f: Finding) => {
+    const parts = [...(f.alsoAt?.length ? [`also ${elsewhere(f)}`] : []), ...(others.has(f) ? [`same line: ${[...(others.get(f) as Set<string>)].slice(0, 3).join(", ")}`] : [])];
+    return parts.length > 0 ? ` (${parts.join("; ")})` : "";
+  };
+
   return safeJson({
     $schema: "https://json.schemastore.org/sarif-2.1.0.json",
     version: "2.1.0",
@@ -67,7 +82,7 @@ export function formatSarif(report: SuiteReport, context: SarifContext = { cwd: 
           ruleId: finding.rule,
           ruleIndex: rules.get(finding.rule)?.index,
           level: LEVEL[finding.severity],
-          message: { text: line(`${finding.title}${insideOf(report.target, layer, finding)}: ${finding.message}`) },
+          message: { text: line(`${finding.title}${insideOf(report.target, layer, finding)}${alsoHere(finding)}: ${finding.message}`) },
           locations: [{ physicalLocation: locate(report.target, layer, finding, context) }],
           properties: { severity: finding.severity, layer: layer.id }
         }))

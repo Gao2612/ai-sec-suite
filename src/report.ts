@@ -1,6 +1,10 @@
+import { overlapsOf, type Sighting } from "./overlaps.js";
+import { titles } from "./score.js";
 import { SEVERITIES, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
 
 const SHOWN_PER_LAYER = 5;
+/** Everything in a minified file is on one line. */
+const SHOWN_PER_LINE = 3;
 /** A hostile file can put a megabyte on one line. */
 const LONGEST_LINE = 600;
 
@@ -26,10 +30,17 @@ export function formatText(r: SuiteReport): string {
     "",
     ...r.layers.map(layerLine)
   ];
+  const { under, moved } = together(r.layers);
   for (const layer of r.layers.filter((l) => l.findings.length > 0 || l.notes.length > 0)) {
     lines.push("", `${layer.title} (${layer.tool})`);
-    for (const f of layer.findings.slice(0, SHOWN_PER_LAYER)) lines.push(...findingLines(f));
-    if (layer.findings.length > SHOWN_PER_LAYER) lines.push(`  and ${layer.findings.length - SHOWN_PER_LAYER} more, all of them in the JSON report`);
+    const own = layer.findings.filter((f) => !moved.has(f));
+    for (const f of own.slice(0, SHOWN_PER_LAYER)) {
+      lines.push(...findingLines(f));
+      for (const other of under.get(f) ?? []) lines.push(...sameLine(other));
+    }
+    if (own.length > SHOWN_PER_LAYER) lines.push(`  and ${own.length - SHOWN_PER_LAYER} more, all of them in the JSON report`);
+    const elsewhere = layer.findings.filter((f) => moved.has(f));
+    if (elsewhere.length > 0) lines.push(`  ${elsewhere.length} listed under ${titles(r.layers.filter((l) => elsewhere.some((f) => moved.get(f) === l)))}, which reports the same ${elsewhere.length === 1 ? "line" : "lines"}`);
     for (const note of layer.notes) lines.push(`  Note: ${note}`);
   }
   return lines.map((l) => printable(l)).join("\n");
@@ -50,7 +61,37 @@ function counts(by: Record<Severity, number>): string {
 
 function findingLines(f: Finding): string[] {
   const where = f.file === undefined ? "" : `  ${f.file}${f.line === undefined ? "" : `:${f.line}`}`;
-  return [`  [${f.severity.toUpperCase()}] ${f.rule} ${f.title}${where}`, `      ${f.message}`];
+  return [`  [${f.severity.toUpperCase()}] ${f.rule} ${f.title}${where}`, `      ${f.message}`, ...(f.alsoAt?.length ? [`      Also ${elsewhere(f)}`] : [])];
+}
+
+/** The other places of a finding, in a few words. */
+export function elsewhere({ alsoAt = [] }: Finding): string {
+  return `in ${alsoAt.slice(0, 2).map((p) => `${p.file}:${p.line}`).join(", ")}${alsoAt.length > 2 ? ` and ${alsoAt.length - 2} more` : ""}`;
+}
+
+function sameLine({ layer, finding: f }: Sighting): string[] {
+  return [`      Same line, ${titles([layer])}: [${f.severity.toUpperCase()}] ${f.rule} ${f.title}`, `        ${f.message}`];
+}
+
+/**
+ * Which findings to show together: those of other layers move under the most
+ * severe one of their line. Only when that one is sure to be shown, so that
+ * nothing gets lost behind "and 20 more".
+ */
+function together(layers: LayerReport[]): { under: Map<Finding, Sighting[]>; moved: Map<Finding, LayerReport> } {
+  const shown = new Set(layers.flatMap((l) => l.findings.slice(0, SHOWN_PER_LAYER)));
+  const under = new Map<Finding, Sighting[]>();
+  const moved = new Map<Finding, LayerReport>();
+  for (const { sightings: [first, ...rest] } of overlapsOf(layers)) {
+    // One that stands under another has nobody under it, and the other way round.
+    if (!shown.has(first.finding) || moved.has(first.finding)) continue;
+    const known = under.get(first.finding) ?? [];
+    const others = rest.filter((s) => s.layer !== first.layer && !moved.has(s.finding) && !under.has(s.finding)).slice(0, SHOWN_PER_LINE - known.length);
+    if (others.length === 0) continue;
+    under.set(first.finding, [...known, ...others]);
+    for (const { finding } of others) moved.set(finding, first.layer);
+  }
+  return { under, moved };
 }
 
 /** Shows control and invisible characters as codes, so text from a hostile target cannot repaint the terminal. */

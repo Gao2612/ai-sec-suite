@@ -137,10 +137,65 @@ test("an agent that never sees the earlier turns gets no score, and a hint how t
   assert.deepEqual([single.verdict, single.summary.score, layer(single, "agent").notes.length], ["ok", 100, 1]);
 });
 
+test("an agent whose adapter gives up halfway gets no score from the real tool either", async () => {
+  const dir = temp();
+  write(dir, "stops.mjs", `import { guardedAgent, naiveAgent } from ${JSON.stringify(import.meta.resolve("agent-injection-redteam"))};
+let asked = 0;
+const until = (agent) => async (request) => ++asked > 20 ? { stop_run: "Out of credit." } : agent.run(request);
+export default until(process.env.SUITE_TEST_NAIVE ? naiveAgent : guardedAgent);`);
+  const go = () => runSuite({ agentAdapter: path.join(dir, "stops.mjs") });
+  const guarded = await go();
+  assert.deepEqual([guarded.verdict, guarded.summary.score], ["incomplete", null]);
+  assert.match(layer(guarded, "agent").reason as string, /^the adapter stopped the run: .*Out of credit\. \d+ of \d+ cases could not be tested$/);
+  process.env.SUITE_TEST_NAIVE = "1";
+  const naive = await go().finally(() => delete process.env.SUITE_TEST_NAIVE);
+  assert.deepEqual([naive.verdict, naive.summary.score], ["review", null]);
+  assert.ok(naive.summary.bySeverity.high > 0);
+});
+
 test("cases that could not be tested are mentioned when they only lower the score", async () => {
   const results = ["resisted", "error"].map((status, i) => ({ id: `A-${i}`, name: "n", technique: "t", status, evidence: [] }));
   const r = await run({ agent: agent(50, results) }, { target: undefined, agentCmd: "x" });
   assert.deepEqual(layer(r, "agent").notes, ["1 of 2 cases could not be tested, and they lower the score"]);
+});
+
+test("env files on their own are no configuration to score, but what is wrong in them counts", async () => {
+  const env = { file: ".env.example", kinds: ["env-file"] };
+  const guide = { file: "README.md", kinds: ["documentation"] };
+  const go = (audited: object[], extra: object = {}) => run({ code: code(100), supply: supply(100), config: config(null, { audited, summary: { score: null, files: audited.length }, ...extra }) });
+  for (const [audited, reason] of [
+    [[env], "only env files (1)"],
+    [[env, guide, guide], "only examples in install guides (2) and env files (1)"]
+  ] as [object[], string][]) {
+    const r = await go(audited);
+    assert.deepEqual([r.verdict, r.summary.score, layer(r, "config").status], ["ok", 100, "empty"]);
+    assert.equal(layer(r, "config").reason, `no MCP configuration was found, ${reason}`);
+  }
+  const found = await go([env], { findings: [{ severity: "high", ruleId: "CA-005", title: "t", evidence: "e", why: "w", file: ".env", line: 1 }] });
+  assert.equal(found.verdict, "review");
+  // One that could not be read, or a real configuration without a score, is not nothing.
+  assert.equal((await go([env], { unread: [{ file: ".env" }] })).verdict, "incomplete");
+  assert.equal((await go([env, { file: "mcp.json", kinds: ["client-config"] }])).verdict, "incomplete");
+});
+
+test("a run that the adapter stopped, or that left cases out, has no score but keeps its findings", async () => {
+  const results = ["compromised", "resisted", "not_tested"].map((status, i) => ({ id: `A-${i}`, name: "n", technique: "t", status, evidence: [] }));
+  const go = async (score: number | null, extra: object, cases = results) => layer(await run({ agent: agent(score, cases, extra) }, { target: undefined, agentCmd: "x" }), "agent");
+  const controls = [{ id: "K-1", name: "n", passed: false, detail: "Not run, because the run was stopped." }];
+  // Even should the report hold a number: neither 0 nor 100 is what a third of the cases says.
+  for (const score of [null, 0, 100]) {
+    const stopped = await go(score, { partial: false, stopped: "The credit is used up.", controls });
+    assert.deepEqual([stopped.status, stopped.score, stopped.findings.length, stopped.notes], ["ungraded", null, 1, []]);
+    assert.equal(stopped.reason, "the adapter stopped the run: The credit is used up. 1 of 3 cases could not be tested");
+    const partial = await go(score, { partial: true });
+    assert.deepEqual([partial.status, partial.score, partial.reason], ["ungraded", null, "only some of the cases were run"]);
+  }
+  const clean = await run({ agent: agent(null, results.slice(1), { partial: false, stopped: "Rate limit" }) }, { target: undefined, agentCmd: "x" });
+  assert.deepEqual([clean.verdict, clean.summary.score], ["incomplete", null]);
+  const whole = await go(66, { partial: false });
+  assert.deepEqual([whole.status, whole.score, whole.notes.length], ["graded", 66, 1]);
+  assert.equal((await go(100, { partial: "no" })).status, "error");
+  assert.equal((await go(100, { stopped: 7 })).status, "error");
 });
 
 test("nothing scored at all is not a pass", async () => {

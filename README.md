@@ -83,9 +83,11 @@ Total: 39/100 (F), held down from 80 by the findings below
 | `incomplete` | A tool failed or withheld its score, or nothing was scored |
 | `ok` | None of the above. The sentence next to it names every layer that was not tested |
 
-There is no total when a tool failed or withheld its score, because part of the target was not looked at. The same goes for an ingestion adapter that crashes or has no hook for some checks, which says nothing about the pipeline, and for an agent test in which a network request could not be matched to a case or the adapter failed a control question.
+There is no total when a tool failed or withheld its score, because part of the target was not looked at. The same goes for an ingestion adapter that crashes or has no hook for some checks, which says nothing about the pipeline, and for an agent test in which a network request could not be matched to a case, or in which the adapter failed a control question or stopped the run.
 
-When the only MCP configuration is an example in a README or another install guide, the `config` layer has nothing to score and drops out of the total. What it finds in the example is still listed, and a high or critical finding still decides the verdict.
+When the only MCP configuration is an example in a README or another install guide, or an env file, the `config` layer has nothing to score and drops out of the total. What it finds there is still listed, and a high or critical finding still decides the verdict.
+
+Two layers can report the same line, for example a command injection that is also a sign of malware. The text report shows them together, the JSON report lists such lines in `overlaps`, and a SARIF message names the other rule. No finding is dropped and no score changes: each layer judges the line by its own question.
 
 The two benchmarks have no severities of their own. The suite counts each failed check and each compromised case as a high finding.
 
@@ -120,9 +122,13 @@ The two benchmarks have no severities of their own. The suite counts each failed
       "bySeverity": { "critical": 1, "high": 2, "medium": 0, "low": 0 },
       "findings": [
         { "severity": "critical", "rule": "MCP-001", "title": "…", "message": "…", "file": "src/a.ts", "line": 8 }
+        // "alsoAt": [{ "file": "…", "line": 6 }] when the same code stands elsewhere too, such as in a second module format
       ],
       "notes": []
     }
+  ],
+  "overlaps": [                     // lines that more than one layer reports, most severe first
+    { "file": "src/a.ts", "line": 8, "findings": [{ "layer": "code", "severity": "critical", "rule": "MCP-001" }, { "layer": "supply", "severity": "high", "rule": "SA-002" }] }
   ]
 }
 ```

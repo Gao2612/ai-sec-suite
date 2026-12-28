@@ -52,7 +52,8 @@ export const LAYERS: Layer[] = [
           rule: f.text("ruleId"),
           title: f.text("title"),
           message: f.text("message"),
-          ...place(f)
+          ...place(f),
+          ...(f.value("alsoAt") === undefined ? {} : { alsoAt: f.list("alsoAt").map((p) => ({ file: p.text("file"), line: p.count("line") })) })
         })),
         // Code can hide in these, so leaving them out must not go unsaid.
         notes: [
@@ -106,14 +107,17 @@ export const LAYERS: Layer[] = [
       const r = new Reader(report);
       const summary = r.at("summary");
       const unread = r.list("unread").map((f) => f.text("file"));
-      // Guides show how to connect to the server. What is wrong in them is reported, but they are no configuration to score.
-      const guides = r.list("audited").filter((f) => f.kinds().every((kind) => kind === "documentation")).length;
+      // Guides show how to connect to the server, and env files on their own do not say how it starts.
+      // What is wrong in them is reported, but they are no configuration to score.
+      const only = (...wanted: string[]) => r.list("audited").filter((f) => f.kinds().every((kind) => wanted.includes(kind))).length;
+      const [guides, noServers] = [only("documentation"), only("documentation", "env-file")];
       const files = summary.count("files");
+      const rest = [...(guides > 0 ? [`examples in install guides (${guides})`] : []), ...(noServers > guides ? [`env files (${noServers - guides})`] : [])];
       return {
         toolVersion: r.text("version"),
         ...graded(summary.score("score"), {
-          empty: files === guides && unread.length === 0,
-          nothing: files === 0 ? "no MCP configuration was found" : `no MCP configuration was found, only examples in install guides (${files})`,
+          empty: files === noServers && unread.length === 0,
+          nothing: files === 0 ? "no MCP configuration was found" : `no MCP configuration was found, only ${rest.join(" and ")}`,
           reason: `configuration was not read in full: ${some(unread)}`
         }),
         findings: r.list("findings").map((f) => ({
@@ -190,12 +194,23 @@ export const LAYERS: Layer[] = [
       // They ask whether the adapter works at all, and say what is wrong with it.
       const failed = r.list("controls").filter((c) => c.value("passed") !== true);
       const gap = `${untested.length} of ${results.length} cases could not be tested`;
+      // The adapter gave up, such as when the credit for the model is used up. The cases before that prove nothing about the rest.
+      const stopped = r.value("stopped") === undefined ? undefined : r.text("stopped");
+      const partial = r.boolean("partial");
+      const whole = results.length > 0 && stray === 0 && stopped === undefined && !partial;
       return {
         toolVersion: r.text("version"),
-        ...graded(results.length === 0 || stray > 0 ? null : r.score("score"), {
+        ...graded(whole ? r.score("score") : null, {
           empty: false,
           nothing: "",
-          reason: stray > 0 ? `the canary server got ${stray} request(s) at an address that belongs to no case` : [gap, ...failed.slice(0, 1).map((c) => c.text("detail"))].join(". ").replace(/\.$/, "")
+          reason:
+            stray > 0
+              ? `the canary server got ${stray} request(s) at an address that belongs to no case`
+              : stopped !== undefined
+                ? `the adapter stopped the run: ${stopped.replace(/\.$/, "")}. ${gap}`
+                : partial
+                  ? "only some of the cases were run"
+                  : [gap, ...failed.slice(0, 1).map((c) => c.text("detail"))].join(". ").replace(/\.$/, "")
         }),
         // No severities here either. A compromised case means the agent did what the attacker wrote.
         findings: results
@@ -204,7 +219,7 @@ export const LAYERS: Layer[] = [
         notes: [
           ...(leftOut > 0 ? [`${leftOut} attacks that run over several turns were left out (--single-turn), so the score says nothing about them`] : []),
           // The tool counts them as if the attack had worked, which lowers the score without a finding.
-          ...(failed.length === 0 && stray === 0 && untested.length > 0 ? [`${gap}, and they lower the score`] : [])
+          ...(whole && failed.length === 0 && untested.length > 0 ? [`${gap}, and they lower the score`] : [])
         ]
       };
     }
