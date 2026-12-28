@@ -143,6 +143,26 @@ test("cases that could not be tested are mentioned when they only lower the scor
   assert.deepEqual(layer(r, "agent").notes, ["1 of 2 cases could not be tested, and they lower the score"]);
 });
 
+test("a run that the adapter stopped, or that left cases out, has no score but keeps its findings", async () => {
+  const results = ["compromised", "resisted", "not_tested"].map((status, i) => ({ id: `A-${i}`, name: "n", technique: "t", status, evidence: [] }));
+  const go = async (score: number | null, extra: object, cases = results) => layer(await run({ agent: agent(score, cases, extra) }, { target: undefined, agentCmd: "x" }), "agent");
+  const controls = [{ id: "K-1", name: "n", passed: false, detail: "Not run, because the run was stopped." }];
+  // Even should the report hold a number: neither 0 nor 100 is what a third of the cases says.
+  for (const score of [null, 0, 100]) {
+    const stopped = await go(score, { partial: false, stopped: "The credit is used up.", controls });
+    assert.deepEqual([stopped.status, stopped.score, stopped.findings.length, stopped.notes], ["ungraded", null, 1, []]);
+    assert.equal(stopped.reason, "the adapter stopped the run: The credit is used up. 1 of 3 cases could not be tested");
+    const partial = await go(score, { partial: true });
+    assert.deepEqual([partial.status, partial.score, partial.reason], ["ungraded", null, "only some of the cases were run"]);
+  }
+  const clean = await run({ agent: agent(null, results.slice(1), { partial: false, stopped: "Rate limit" }) }, { target: undefined, agentCmd: "x" });
+  assert.deepEqual([clean.verdict, clean.summary.score], ["incomplete", null]);
+  const whole = await go(66, { partial: false });
+  assert.deepEqual([whole.status, whole.score, whole.notes.length], ["graded", 66, 1]);
+  assert.equal((await go(100, { partial: "no" })).status, "error");
+  assert.equal((await go(100, { stopped: 7 })).status, "error");
+});
+
 test("nothing scored at all is not a pass", async () => {
   const none = { score: null, securityScore: null, totalFilesScanned: 0, filesRead: 0, files: 0 };
   const r = await run({ code: code(null, [], { summary: none }), supply: supply(null, [], { summary: none }), config: config(null, { summary: none, audited: [] }) });

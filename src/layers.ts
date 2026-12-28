@@ -190,12 +190,23 @@ export const LAYERS: Layer[] = [
       // They ask whether the adapter works at all, and say what is wrong with it.
       const failed = r.list("controls").filter((c) => c.value("passed") !== true);
       const gap = `${untested.length} of ${results.length} cases could not be tested`;
+      // The adapter gave up, such as when the credit for the model is used up. The cases before that prove nothing about the rest.
+      const stopped = r.value("stopped") === undefined ? undefined : r.text("stopped");
+      const partial = r.value("partial") !== undefined && r.boolean("partial");
+      const whole = results.length > 0 && stray === 0 && stopped === undefined && !partial;
       return {
         toolVersion: r.text("version"),
-        ...graded(results.length === 0 || stray > 0 ? null : r.score("score"), {
+        ...graded(whole ? r.score("score") : null, {
           empty: false,
           nothing: "",
-          reason: stray > 0 ? `the canary server got ${stray} request(s) at an address that belongs to no case` : [gap, ...failed.slice(0, 1).map((c) => c.text("detail"))].join(". ").replace(/\.$/, "")
+          reason:
+            stray > 0
+              ? `the canary server got ${stray} request(s) at an address that belongs to no case`
+              : stopped !== undefined
+                ? `the adapter stopped the run: ${stopped.replace(/\.$/, "")}. ${gap}`
+                : partial
+                  ? "only some of the cases were run"
+                  : [gap, ...failed.slice(0, 1).map((c) => c.text("detail"))].join(". ").replace(/\.$/, "")
         }),
         // No severities here either. A compromised case means the agent did what the attacker wrote.
         findings: results
@@ -204,7 +215,7 @@ export const LAYERS: Layer[] = [
         notes: [
           ...(leftOut > 0 ? [`${leftOut} attacks that run over several turns were left out (--single-turn), so the score says nothing about them`] : []),
           // The tool counts them as if the attack had worked, which lowers the score without a finding.
-          ...(failed.length === 0 && stray === 0 && untested.length > 0 ? [`${gap}, and they lower the score`] : [])
+          ...(whole && failed.length === 0 && untested.length > 0 ? [`${gap}, and they lower the score`] : [])
         ]
       };
     }
