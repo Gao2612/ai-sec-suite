@@ -27,6 +27,7 @@ npm install
 
 node dist/cli.js /path/to/project
 node dist/cli.js npm:some-package
+node dist/cli.js ~/Downloads/some-server.mcpb
 node dist/cli.js ~/.cursor/mcp.json
 node dist/cli.js . --exclude tests --format json --output report.json
 ```
@@ -37,9 +38,12 @@ node dist/cli.js . --exclude tests --format json --output report.json
 | :--- | :---: | :---: | :---: |
 | 文件夹 | ✓ | ✓ | ✓ |
 | `npm:<包名>`、`pypi:<包名>`、`.tgz`、`.tar.gz`、`.whl`、`.zip` | AI 类软件 | ✓ | ✓ |
+| MCP 安装包：`.mcpb`、`.dxt` | ✓ | ✓ | ✓ |
 | 其他文件 | | | ✓ |
 
 包会解到临时文件夹里，不安装也不运行。和查项目时不同，这里也会读 `dist/` 和 `build/`，因为发布出来的包，真正运行的代码就在里面。压缩包里可以有几个同名但内容不同的文件，解出哪一个要看用什么工具。这里每一个都会查，按最差的结果算。
+
+MCP 安装包自带依赖。`supply` 层会读这些依赖，`code` 层不读：包括 `node_modules` 里的，以及 Python 安装清单（`*.dist-info/RECORD`）列出的文件，报告会写明有多少个。如果 `manifest.json` 里的启动命令指向某个依赖，那个依赖也会读。如果启动的不是源代码、不在安装包里，或者启动时才下载（`npx`、`uvx`、`docker run`），这一层不给分。
 
 `code` 层的规则是为 MCP 服务器、Agent 和 AI 应用写的，用在模板引擎这类普通库上会误报。所以查包时，只有包名、关键词或依赖表明它是这类软件，才会跑这一层，否则报告里写成没测。用 `--layers code,supply,config` 可以强制跑。
 

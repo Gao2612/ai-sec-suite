@@ -40,7 +40,6 @@ export async function unpack(target: string, options: Omit<RunToolOptions, "isol
   const folder = makeFolder();
   // Random, so that no package can hold a folder of the changed name.
   const mark = `-${crypto.randomBytes(6).toString("hex")}`;
-  const rename = (file: string) => renamed(file, mark);
   try {
     const worker = path.join(path.dirname(fileURLToPath(import.meta.url)), "unpackWorker.js");
     const report = (await runScript(worker, [loader, target, folder, mark], { timeoutMs: options.timeoutMs, isolated: true })) as UnpackReport;
@@ -48,7 +47,7 @@ export async function unpack(target: string, options: Omit<RunToolOptions, "isol
       views: report.views,
       target: report.target,
       aiSoftware: report.aiSoftware,
-      rename,
+      rename: (file) => renamed(file, mark, report.started),
       restore: (r) => JSON.parse(report.views.reduce((text, view) => text.replaceAll(`${view.folder}${path.sep}`, ""), JSON.stringify(r)).replaceAll(mark, "")) as unknown,
       complete: (layer, outcomes, exclude = []) => complete(layer, combine(outcomes, report.views), report, exclude),
       remove: () => removeFolder(folder)
@@ -59,10 +58,17 @@ export async function unpack(target: string, options: Omit<RunToolOptions, "isol
   }
 }
 
-export function renamed(file: string, mark: string): string {
+/** Dependencies keep the name that they are passed over by, but not the ones in `started`. */
+export function renamed(file: string, mark: string, started: string[]): string {
+  const open = Math.max(0, ...started.filter((s) => `${file}/`.startsWith(s)).map((s) => s.length));
+  let at = 0;
   return file
     .split("/")
-    .map((part) => (PASSED_OVER.test(part) ? part + mark : part))
+    .map((part) => {
+      const read = PASSED_OVER.test(part) || (part === "node_modules" && at < open);
+      at += part.length + 1;
+      return read ? part + mark : part;
+    })
     .join("/");
 }
 
@@ -101,10 +107,11 @@ export function combine(outcomes: ToolOutcome[], views: View[]): ToolOutcome {
 const CODE = /\.(?:[cm]?[jt]sx?|pyw?|go|sh|bash|html?|vue)$/i;
 const CONFIGURATION = /\.(?:jsonc?|json5|ya?ml|toml|mdx?|mcpb|dxt)$|dockerfile/i;
 
-function complete(layer: LayerId, outcome: ToolOutcome, { missing, bundled, source, others }: UnpackReport, exclude: string[]): ToolOutcome {
+function complete(layer: LayerId, outcome: ToolOutcome, { missing, programs, bundled, source, others }: UnpackReport, exclude: string[]): ToolOutcome {
   const left = exclude.map((e) => e.replace(/^\.\/|\/+$/g, "")).filter((e) => e !== "");
+  const isLeft = ({ file }: { file: string }) => left.some((e) => file === e || file.startsWith(`${e}/`));
   const relevant = missing
-    .filter(({ file }) => !left.some((e) => file === e || file.startsWith(`${e}/`)))
+    .filter((f) => !isLeft(f))
     // What the archive hides can be anything, unless its name says that it belongs to the other layer.
     .filter(({ file, reason }) => (layer === "code" ? CODE.test(file) || (reason !== undefined && !CONFIGURATION.test(file)) : CONFIGURATION.test(file) || (reason !== undefined && !path.posix.extname(file))))
     .map(({ file, reason }) => (reason === undefined ? file : `${file} (${reason})`));
@@ -115,7 +122,17 @@ function complete(layer: LayerId, outcome: ToolOutcome, { missing, bundled, sour
     ...(layer === "code" && bundled > 0 ? [`Bundled dependencies and minified files were not read by this layer (files: ${bundled})`] : []),
     ...(others.length > 0 ? [`Only ${source} was read by this layer, not ${others.join(", ")}`] : [])
   ];
-  if (relevant.length === 0) return { ...outcome, notes };
-  const reason = `files could not be unpacked: ${relevant.slice(0, 3).join(", ")}${relevant.length > 3 ? ` and ${relevant.length - 3} more` : ""}`;
-  return { ...outcome, notes, status: "ungraded", score: null, reason: outcome.status === "ungraded" ? `${outcome.reason}; ${reason}` : reason };
+  // The scanner passes over what is no source code without a word, and here it is what runs.
+  const unreadable = layer === "code" ? [...new Map(programs.filter((f) => !isLeft(f)).map(({ file, reason }) => [file, `${file} (${reason})`])).values()] : [];
+  const reasons = [
+    ...(outcome.status === "ungraded" && outcome.reason !== undefined ? [outcome.reason] : []),
+    ...(relevant.length > 0 ? [`files could not be unpacked: ${firstOf(relevant)}`] : []),
+    ...(unreadable.length > 0 ? [`what the bundle starts was not read: ${firstOf(unreadable)}`] : [])
+  ];
+  if (relevant.length === 0 && unreadable.length === 0) return { ...outcome, notes };
+  return { ...outcome, notes, status: "ungraded", score: null, reason: reasons.join("; ") };
+}
+
+function firstOf(files: string[]): string {
+  return files.slice(0, 3).join(", ") + (files.length > 3 ? ` and ${files.length - 3} more` : "");
 }

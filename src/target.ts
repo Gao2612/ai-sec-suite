@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { BUNDLE } from "./bundle.js";
 import { UsageError } from "./types.js";
 
 export type TargetKind = "folder" | "archive" | "file" | "package";
@@ -10,5 +11,5 @@ export function kindOf(target: string): TargetKind {
   if (stat.isDirectory()) return "folder";
   // A pipe or a device could be read forever.
   if (!stat.isFile()) throw new UsageError(`Neither a file nor a folder: ${target}`);
-  return /\.(?:tgz|tar\.gz|whl|zip)$/i.test(target) ? "archive" : "file";
+  return /\.(?:tgz|tar\.gz|whl|zip)$/i.test(target) || BUNDLE.test(target) ? "archive" : "file";
 }

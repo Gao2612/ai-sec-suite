@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { BUNDLE, dependencyOf, installedFiles, readBundle } from "./bundle.js";
 import { renamed } from "./unpack.js";
 
 /** What the worker tells the suite. */
@@ -11,7 +12,11 @@ export interface UnpackReport {
   missing: { file: string; reason?: string }[];
   /** The folders that were written, the usual one first. */
   views: View[];
-  /** Files in node_modules, and minified ones. The source scanner passes over both. */
+  /** What an MCP bundle starts, but the source scanner cannot read. */
+  programs: { file: string; reason: string }[];
+  /** Folders of dependencies that are read like the package itself, because that is where a bundle starts. */
+  started: string[];
+  /** Files of dependencies, and minified ones. The source scanner passes over them. */
   bundled: number;
   /** The archive that was unpacked, and the ones that came with it. */
   source: string;
@@ -50,22 +55,43 @@ async function main(loader: string, target: string, folder: string, mark: string
   const loaded = await loadTarget(target);
   // On PyPI the first one is the wheel, which is what gets installed.
   const [tree, ...others] = loaded.trees;
+  const all = [tree, ...(tree.others ?? [])].map(({ files }) => files);
+  const bundles = all.map(readBundle);
+  const isBundle = BUNDLE.test(target) || bundles.some((b) => b !== undefined);
+  // Only a bundle installs its dependencies among its own files. In a wheel the list names the package itself.
+  const installed = all.map((files) => (isBundle ? installedFiles(files) : new Map<string, string>()));
+  // A program that is in no list still belongs to the dependency whose folder it is in.
+  const dependencies = new Set(installed.flatMap((list) => [...list.keys()].flatMap((f) => dependencyOf(f, list) ?? [])));
+  const holds = (f: string) => [...dependencies].filter((d) => d.endsWith("/") && f.startsWith(d));
+  const started = new Set(bundles.flatMap((b, i) => (b?.starts ?? []).flatMap((f) => dependencyOf(f, installed[i]) ?? holds(f))));
+  const leftOut = (file: string, i: number) => {
+    const dependency = dependencyOf(file, installed[i]);
+    return dependency !== undefined && !started.has(dependency);
+  };
   const report: UnpackReport = {
     target: loaded.target,
-    aiSoftware: [tree, ...(tree.others ?? [])].some((view) => isAiSoftware(view.files)),
-    missing: [...tree.tooLarge.map((file) => ({ file })), ...(tree.unread ?? []).map(({ file, reason }) => ({ file, reason }))],
+    aiSoftware: isBundle || all.some(isAiSoftware),
+    missing: [
+      ...tree.tooLarge.map((file) => ({ file })),
+      ...(tree.unread ?? []).map(({ file, reason }) => ({ file, reason })),
+      ...(isBundle && bundles.includes(undefined) ? [{ file: "manifest.json", reason: "not the manifest of a bundle" }] : [])
+    ],
+    programs: bundles.flatMap((b) => b?.unread ?? []),
+    started: [...started],
     views: [],
-    bundled: [...tree.files.keys()].filter((f) => /(?:^|\/)node_modules\/|\.min\.[cm]?js$/i.test(f)).length,
+    bundled: [...tree.files.keys()].filter((f) => leftOut(f, 0) || /\.min\.[cm]?js$/i.test(f)).length,
     source: path.basename(tree.source),
     others: others.map((t) => path.basename(t.source))
   };
   /** Where each content was written first, and its name in the usual view. */
   const written = new Map<Buffer, { file: string; name?: string }>();
-  for (const [i, { files }] of [tree, ...(tree.others ?? [])].entries()) {
+  for (const [i, files] of all.entries()) {
     const view: View = { folder: path.join(folder, String(i)), moved: {}, copies: [] };
     fs.mkdirSync(view.folder);
     for (const [name, { data }] of files) {
-      const file = path.resolve(view.folder, renamed(name, mark));
+      // Those in node_modules are known by its name, and stay for whoever counts them.
+      if (installed[i].has(name) && leftOut(name, i)) continue;
+      const file = path.resolve(view.folder, renamed(name, mark, report.started));
       const before = written.get(data);
       try {
         if (!file.startsWith(view.folder + path.sep)) throw new Error("outside the folder");
