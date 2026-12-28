@@ -106,14 +106,17 @@ export const LAYERS: Layer[] = [
       const r = new Reader(report);
       const summary = r.at("summary");
       const unread = r.list("unread").map((f) => f.text("file"));
-      // Guides show how to connect to the server. What is wrong in them is reported, but they are no configuration to score.
-      const guides = r.list("audited").filter((f) => f.kinds().every((kind) => kind === "documentation")).length;
+      // Guides show how to connect to the server, and env files on their own do not say how it starts.
+      // What is wrong in them is reported, but they are no configuration to score.
+      const only = (...wanted: string[]) => r.list("audited").filter((f) => f.kinds().every((kind) => wanted.includes(kind))).length;
+      const [guides, noServers] = [only("documentation"), only("documentation", "env-file")];
       const files = summary.count("files");
+      const rest = [...(guides > 0 ? [`examples in install guides (${guides})`] : []), ...(noServers > guides ? [`env files (${noServers - guides})`] : [])];
       return {
         toolVersion: r.text("version"),
         ...graded(summary.score("score"), {
-          empty: files === guides && unread.length === 0,
-          nothing: files === 0 ? "no MCP configuration was found" : `no MCP configuration was found, only examples in install guides (${files})`,
+          empty: files === noServers && unread.length === 0,
+          nothing: files === 0 ? "no MCP configuration was found" : `no MCP configuration was found, only ${rest.join(" and ")}`,
           reason: `configuration was not read in full: ${some(unread)}`
         }),
         findings: r.list("findings").map((f) => ({

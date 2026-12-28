@@ -85,7 +85,7 @@ Total: 39/100 (F), held down from 80 by the findings below
 
 There is no total when a tool failed or withheld its score, because part of the target was not looked at. The same goes for an ingestion adapter that crashes or has no hook for some checks, which says nothing about the pipeline, and for an agent test in which a network request could not be matched to a case, or in which the adapter failed a control question or stopped the run.
 
-When the only MCP configuration is an example in a README or another install guide, the `config` layer has nothing to score and drops out of the total. What it finds in the example is still listed, and a high or critical finding still decides the verdict.
+When the only MCP configuration is an example in a README or another install guide, or an env file, the `config` layer has nothing to score and drops out of the total. What it finds there is still listed, and a high or critical finding still decides the verdict.
 
 Two layers can report the same line, for example a command injection that is also a sign of malware. The text report shows them together, the JSON report lists such lines in `overlaps`, and a SARIF message names the other rule. No finding is dropped and no score changes: each layer judges the line by its own question.
 

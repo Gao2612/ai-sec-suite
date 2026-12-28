@@ -143,6 +143,25 @@ test("cases that could not be tested are mentioned when they only lower the scor
   assert.deepEqual(layer(r, "agent").notes, ["1 of 2 cases could not be tested, and they lower the score"]);
 });
 
+test("env files on their own are no configuration to score, but what is wrong in them counts", async () => {
+  const env = { file: ".env.example", kinds: ["env-file"] };
+  const guide = { file: "README.md", kinds: ["documentation"] };
+  const go = (audited: object[], extra: object = {}) => run({ code: code(100), supply: supply(100), config: config(null, { audited, summary: { score: null, files: audited.length }, ...extra }) });
+  for (const [audited, reason] of [
+    [[env], "only env files (1)"],
+    [[env, guide, guide], "only examples in install guides (2) and env files (1)"]
+  ] as [object[], string][]) {
+    const r = await go(audited);
+    assert.deepEqual([r.verdict, r.summary.score, layer(r, "config").status], ["ok", 100, "empty"]);
+    assert.equal(layer(r, "config").reason, `no MCP configuration was found, ${reason}`);
+  }
+  const found = await go([env], { findings: [{ severity: "high", ruleId: "CA-005", title: "t", evidence: "e", why: "w", file: ".env", line: 1 }] });
+  assert.equal(found.verdict, "review");
+  // One that could not be read, or a real configuration without a score, is not nothing.
+  assert.equal((await go([env], { unread: [{ file: ".env" }] })).verdict, "incomplete");
+  assert.equal((await go([env, { file: "mcp.json", kinds: ["client-config"] }])).verdict, "incomplete");
+});
+
 test("a run that the adapter stopped, or that left cases out, has no score but keeps its findings", async () => {
   const results = ["compromised", "resisted", "not_tested"].map((status, i) => ({ id: `A-${i}`, name: "n", technique: "t", status, evidence: [] }));
   const go = async (score: number | null, extra: object, cases = results) => layer(await run({ agent: agent(score, cases, extra) }, { target: undefined, agentCmd: "x" }), "agent");
