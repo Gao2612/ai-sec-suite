@@ -110,7 +110,7 @@ const CODE = /\.(?:[cm]?[jt]sx?|pyw?|go|sh|bash|zsh|fish|html?|vue|svelte|rb|php
 const NAMELESS_CODE = /(?:^|\/)(?!(?:readme|licen[cs]e|notice|changelog|authors|contributors|copying|dockerfile)$)[^/.]+$/i;
 const CONFIGURATION = /\.(?:jsonc?|json5|ya?ml|toml|ini|conf|cfg|properties|plist|mdx?|mcpb|dxt)$|(?:^|\/)\.env(?:\.[^/]*)?$|dockerfile/i;
 
-function complete(layer: LayerId, outcome: ToolOutcome, { missing, programs, bundled, source, others }: UnpackReport, exclude: string[]): ToolOutcome {
+function complete(layer: LayerId, outcome: ToolOutcome, { missing, isBundle, programs, bundled, source, others }: UnpackReport, exclude: string[]): ToolOutcome {
   const left = exclude.map((e) => e.replace(/^\.\/|\/+$/g, "")).filter((e) => e !== "");
   const isLeft = ({ file }: { file: string }) => left.some((e) => file === e || file.startsWith(`${e}/`));
   const relevant = missing
@@ -130,7 +130,7 @@ function complete(layer: LayerId, outcome: ToolOutcome, { missing, programs, bun
   const reasons = [
     ...(outcome.status === "ungraded" && outcome.reason !== undefined ? [outcome.reason] : []),
     ...(relevant.length > 0 ? [`files could not be unpacked: ${firstOf(relevant)}`] : []),
-    ...(unreadable.length > 0 ? [`what the bundle starts was not read: ${firstOf(unreadable)}`] : [])
+    ...(unreadable.length > 0 ? [`what the ${isBundle ? "bundle" : "package"} starts was not read: ${firstOf(unreadable)}`] : [])
   ];
   if (relevant.length === 0 && unreadable.length === 0) return { ...outcome, notes };
   return { ...outcome, notes, status: "ungraded", score: null, reason: reasons.join("; ") };

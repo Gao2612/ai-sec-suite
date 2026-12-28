@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { BUNDLE, dependencyOf, installedFiles, readBundle } from "./bundle.js";
+import { BUNDLE, dependencyOf, installedFiles, object, readBundle, strings } from "./bundle.js";
+import { packageJson, readLoads, readPackage } from "./program.js";
 import { renamed } from "./unpack.js";
 
 /** What the worker tells the suite. */
@@ -12,9 +13,10 @@ export interface UnpackReport {
   missing: { file: string; reason?: string }[];
   /** The folders that were written, the usual one first. */
   views: View[];
-  /** What an MCP bundle starts, but the source scanner cannot read. */
+  isBundle: boolean;
+  /** What it starts, but the source scanner cannot read. */
   programs: { file: string; reason: string }[];
-  /** Folders of dependencies that are read like the package itself, because that is where a bundle starts. */
+  /** Folders of dependencies that are read like the package itself, because that is where it starts. */
   started: string[];
   /** Files of dependencies, and minified ones. The source scanner passes over them. */
   bundled: number;
@@ -63,7 +65,10 @@ async function main(loader: string, target: string, folder: string, mark: string
   // A program that is in no list still belongs to the dependency whose folder it is in.
   const dependencies = new Set(installed.flatMap((list) => [...list.keys()].flatMap((f) => dependencyOf(f, list) ?? [])));
   const holds = (f: string) => [...dependencies].filter((d) => d.endsWith("/") && f.startsWith(d));
-  const started = new Set(bundles.flatMap((b, i) => (b?.starts ?? []).flatMap((f) => dependencyOf(f, installed[i]) ?? holds(f))));
+  // An .tgz is what npm installs. Other archives can hold a project that is yet to be built.
+  const packed = /^npm:|\.tgz$/i.test(target);
+  const programs = all.map((files, i) => [bundles[i] ?? readPackage(files, packed && !isBundle), readLoads(files, (f) => dependencyOf(f, installed[i]))]);
+  const started = new Set(programs.flatMap((found, i) => found.flatMap((p) => p.starts).flatMap((f) => dependencyOf(f, installed[i]) ?? holds(f))));
   const leftOut = (file: string, i: number) => {
     const dependency = dependencyOf(file, installed[i]);
     return dependency !== undefined && !started.has(dependency);
@@ -76,7 +81,8 @@ async function main(loader: string, target: string, folder: string, mark: string
       ...(tree.unread ?? []).map(({ file, reason }) => ({ file, reason })),
       ...(isBundle && bundles.includes(undefined) ? [{ file: "manifest.json", reason: "not the manifest of a bundle" }] : [])
     ],
-    programs: bundles.flatMap((b) => b?.unread ?? []),
+    isBundle,
+    programs: programs.flat().flatMap((p) => p.unread),
     started: [...started],
     views: [],
     bundled: [...tree.files.keys()].filter((f) => leftOut(f, 0) || /\.min\.[cm]?js$/i.test(f)).length,
@@ -146,16 +152,12 @@ const MCP = /^@modelcontextprotocol\/|(?:^|[^a-z])(?:fast)?mcp(?![a-z])/i;
 export function isAiSoftware(files: Files): boolean {
   const text = (name: string) => files.get(name)?.data.toString("utf8") ?? "";
   const names: string[] = [];
-  try {
-    const p = JSON.parse(text("package.json")) as Record<string, unknown>;
-    const keys = (field: string) => (typeof p[field] === "object" && p[field] !== null ? Object.keys(p[field]) : []);
-    if (typeof p.mcpName === "string") return true;
-    names.push(String(p.name), ...(Array.isArray(p.keywords) ? p.keywords.map(String) : []), ...["dependencies", "peerDependencies", "optionalDependencies"].flatMap(keys));
-    // A bundled package lists here what it has inside.
-    names.push(...keys("devDependencies").filter((n) => n.startsWith("@modelcontextprotocol/")));
-  } catch {
-    // No package.json, or none that npm could read.
-  }
+  const p = packageJson(files);
+  const keys = (field: string) => Object.keys(object(p[field]));
+  if (typeof p.mcpName === "string") return true;
+  names.push(...strings([p.name]), ...strings(p.keywords), ...["dependencies", "peerDependencies", "optionalDependencies"].flatMap(keys));
+  // A bundled package lists here what it has inside.
+  names.push(...keys("devDependencies").filter((n) => n.startsWith("@modelcontextprotocol/")));
   const metadata = [...files.keys()].find((f) => /^(?:[^/]+\.dist-info\/METADATA|PKG-INFO)$/.test(f));
   if (metadata !== undefined) {
     const head = text(metadata).split(/\r?\n\r?\n/, 1)[0];
