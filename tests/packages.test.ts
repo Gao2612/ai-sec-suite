@@ -98,8 +98,10 @@ test("a file that cannot be unpacked keeps the layer from passing", async () => 
   assert.deepEqual([r.verdict, layer(r, "code").status, layer(r, "config").status], ["incomplete", "ungraded", "graded"]);
   assert.match(layer(r, "code").reason as string, /could not be unpacked: a\/hidden\.js, \.\.\/escaped\.js/);
   assert.ok(!fs.existsSync(outside));
-  const large = await run({ ...good, loader: loader({ "package.json": `{"name":"some-mcp"}` }, { tooLarge: ["model.bin", "big.js"] }) }, { target: "npm:some-mcp" });
-  assert.match(layer(large, "code").reason as string, /could not be unpacked: big\.js$/);
+  const large = await run({ ...good, loader: loader({ "package.json": `{"name":"some-mcp"}` }, { tooLarge: ["model.bin", "big.js", "big.rb", "bin/server", ".env", "settings.ini", "LICENSE"] }) }, { target: "npm:some-mcp" });
+  // Code in a language the list once missed, and a program with no ending to its name, must not vanish either. A model and a licence may.
+  assert.match(layer(large, "code").reason as string, /could not be unpacked: big\.js, big\.rb, bin\/server$/);
+  assert.deepEqual([layer(large, "config").status, layer(large, "config").reason], ["ungraded", "files could not be unpacked: .env, settings.ini"]);
 });
 
 test("a package that cannot be read or takes too long is an error, never a pass", async () => {
