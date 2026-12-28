@@ -24,6 +24,8 @@ export interface Finding {
   message: string;
   file?: string;
   line?: number;
+  /** The code in question, on one line, cut and without credentials. */
+  snippet?: string;
   /** Where else the same code stands, such as in a second module format. It counts once. */
   alsoAt?: Place[];
 }

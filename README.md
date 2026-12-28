@@ -74,6 +74,16 @@ Total: 39/100 (F), held down from 80 by the findings below
   Agent prompt injection  not tested: needs your agent: --agent-cmd or --agent-adapter
 ```
 
+**Findings.** Below that, the report lists the worst findings of each layer. For the `code` and `supply` layers it shows the line of code as well, so you can judge a published package without unpacking it yourself:
+
+```text
+  [CRITICAL] MCP-001 Unsafe Shell Command Execution in MCP Tool or Plugin  src/server.ts:8
+      Dynamic command passed to `execSync`; use `execFile` or `spawn` with `shell: false` and explicit argument arrays.
+      > const output = execSync(`git log ${args.branch}`).toString();
+```
+
+What looks like a password, a key or a token in that line is replaced with `***`. This goes by common names and shapes, so read a report before you publish it.
+
 **Total.** The weighted average of the layers that gave a score. A critical finding, or a layer below 40, holds the total at 39 or less; a high finding, or a layer below 75, holds it at 74 or less. It is always rounded down. Four good layers cannot hide a bad one.
 
 **Verdict.** The first line that applies:
@@ -123,7 +133,7 @@ The two benchmarks have no severities of their own. The suite counts each failed
       "reason": "…",                // only when there is no score
       "bySeverity": { "critical": 1, "high": 2, "medium": 0, "low": 0 },
       "findings": [
-        { "severity": "critical", "rule": "MCP-001", "title": "…", "message": "…", "file": "src/a.ts", "line": 8 }
+        { "severity": "critical", "rule": "MCP-001", "title": "…", "message": "…", "file": "src/a.ts", "line": 8, "snippet": "…" }
         // "alsoAt": [{ "file": "…", "line": 6 }] when the same code stands elsewhere too, such as in a second module format
       ],
       "notes": []

@@ -74,6 +74,16 @@ Total: 39/100 (F), held down from 80 by the findings below
   Agent prompt injection  not tested: needs your agent: --agent-cmd or --agent-adapter
 ```
 
+**发现的问题**：下面会列出每一层最严重的几条。`code` 和 `supply` 两层还会直接显示出问题的那行代码，查别人发布的包时，不用自己解包去翻：
+
+```text
+  [CRITICAL] MCP-001 Unsafe Shell Command Execution in MCP Tool or Plugin  src/server.ts:8
+      Dynamic command passed to `execSync`; use `execFile` or `spawn` with `shell: false` and explicit argument arrays.
+      > const output = execSync(`git log ${args.branch}`).toString();
+```
+
+这行代码里像密码、密钥、令牌的内容会换成 `***`。判断靠的是常见的名字和格式，所以公开报告前请自己再看一遍。
+
 **总分**：有分数的各层加权平均。只要有一条严重（critical）问题，或某一层低于 40 分，总分最高 39；有一条高危（high）问题，或某一层低于 75 分，总分最高 74。小数一律舍去。四层好成绩盖不住一层坏成绩。
 
 **总判断**：从上往下，符合哪条算哪条。

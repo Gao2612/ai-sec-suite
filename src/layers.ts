@@ -1,3 +1,4 @@
+import { excerpt } from "./excerpt.js";
 import type { TargetKind } from "./target.js";
 import type { Finding, LayerId, Severity, SuiteOptions, ToolOutcome } from "./types.js";
 
@@ -53,6 +54,7 @@ export const LAYERS: Layer[] = [
           title: f.text("title"),
           message: f.text("message"),
           ...place(f),
+          ...snippet(f),
           ...(f.value("alsoAt") === undefined ? {} : { alsoAt: f.list("alsoAt").map((p) => ({ file: p.text("file"), line: p.count("line") })) })
         })),
         // Code can hide in these, so leaving them out must not go unsaid.
@@ -89,7 +91,8 @@ export const LAYERS: Layer[] = [
           rule: f.text("rule"),
           title: f.text("title"),
           message: f.text("message"),
-          ...place(f)
+          ...place(f),
+          ...snippet(f)
         })),
         notes: r.texts("notes")
       };
@@ -251,6 +254,11 @@ function place(f: Reader): Pick<Finding, "file" | "line"> {
     ...(typeof file === "string" && file !== "" ? { file } : {}),
     ...(typeof line === "number" && Number.isInteger(line) && line > 0 ? { line } : {})
   };
+}
+
+function snippet(f: Reader): Pick<Finding, "snippet"> {
+  const code = f.value("snippet") === undefined ? "" : excerpt(f.text("snippet"));
+  return code === "" ? {} : { snippet: code };
 }
 
 function some(items: string[], max = 3): string {
