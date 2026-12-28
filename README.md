@@ -74,15 +74,15 @@ Total: 39/100 (F), held down from 80 by the findings below
   Agent prompt injection  not tested: needs your agent: --agent-cmd or --agent-adapter
 ```
 
-**Findings.** Below that, the report lists the worst findings of each layer. For the `code` and `supply` layers it shows the line of code as well, so you can judge a published package without unpacking it yourself:
+**Findings.** Below that, the report lists the worst findings of each layer. For a published package (`npm:<name>`, `pypi:<name>`) the `code` and `supply` layers show the line of code as well, so you can judge it without unpacking the package yourself:
 
 ```text
-  [CRITICAL] MCP-001 Unsafe Shell Command Execution in MCP Tool or Plugin  src/server.ts:8
-      Dynamic command passed to `execSync`; use `execFile` or `spawn` with `shell: false` and explicit argument arrays.
-      > const output = execSync(`git log ${args.branch}`).toString();
+  [CRITICAL] MCP-005 Dynamic Code Evaluation in Tool or Plugin Handler  dist/stdio.cjs:2943
+      Dynamic JavaScript code evaluation (`eval` / `new Function`) detected.
+      > const makeValidate = new Function(`${names_1.default.self}`, `${names_1.default.scope}`, sourceCode);
 ```
 
-What looks like a password, a key or a token in that line is replaced with `***`. This goes by common names and shapes, so read a report before you publish it.
+**For a folder, an archive or any other file on your computer, the code stays out of every report format** unless you add `--show-code`. Such code may not be public, and reports end up in build logs. What looks like a password, a key or a token is replaced with `***` in both cases, but that goes by common names and shapes and cannot catch everything. Read a report made with `--show-code` before you pass it on.
 
 **Total.** The weighted average of the layers that gave a score. A critical finding, or a layer below 40, holds the total at 39 or less; a high finding, or a layer below 75, holds it at 74 or less. It is always rounded down. Four good layers cannot hide a bad one.
 
