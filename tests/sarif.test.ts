@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 import { formatSarif, type SarifContext } from "../src/sarif.js";
 import type { SuiteReport } from "../src/types.js";
 import { agent, cli, code, config, fakeTools, finding, run, supply, temp, write } from "./helpers.js";
@@ -58,6 +59,26 @@ test("paths are relative to the current folder, whatever the target is", async (
   assert.match((await at(temp(), "mcp.json")).artifactLocation.uri, /^file:\/\/\/.*\/mcp\.json$/);
   const pkg = sarif(await run({ supply: supply(20, [finding("x", { level: "high" })]) }, { target: "npm:x", layers: ["supply"] }), { cwd });
   assert.equal(place(pkg.results[0]).artifactLocation.uri, "a.js");
+});
+
+test("a finding in an archive points at the archive, and the message names the file", async () => {
+  const cwd = temp();
+  write(cwd, "lib/a b.zip", "");
+  write(cwd, "odd!/x.js", "");
+  write(cwd, "odd!/y.zip", "");
+  const pack = path.join(temp(), "pack.zip");
+  fs.writeFileSync(pack, "");
+  const at = async (target: string, file: string) => {
+    const [r] = sarif(await run({ supply: supply(20, [finding("x", { level: "high", title: "Runs it", message: "m".repeat(2000), file, line: 3 })]) }, { target, layers: ["supply"] }), { cwd }).results;
+    return [place(r).artifactLocation.uri, place(r).region?.startLine, r.message.text.slice(0, r.message.text.indexOf(":"))];
+  };
+  assert.deepEqual(await at(cwd, "lib/a b.zip!/in/x.js"), ["lib/a%20b.zip", undefined, "Runs it in lib/a b.zip!/in/x.js, line 3"]);
+  assert.deepEqual(await at(cwd, "odd!/y.zip!/n.zip!/x.js"), ["odd!/y.zip", undefined, "Runs it in odd!/y.zip!/n.zip!/x.js, line 3"]);
+  assert.deepEqual(await at(pack, "x.js"), [pathToFileURL(pack).href, undefined, "Runs it in x.js, line 3"]);
+  assert.deepEqual(await at("npm:x", "a.zip!/x.js"), ["a.zip!/x.js", 3, "Runs it"]);
+  // Files of their own.
+  assert.deepEqual(await at(cwd, "odd!/x.js"), ["odd!/x.js", 3, "Runs it"]);
+  assert.deepEqual(await at(cwd, "gone!/x.js"), ["gone!/x.js", 3, "Runs it"]);
 });
 
 test("findings without a file point at the adapter", async () => {

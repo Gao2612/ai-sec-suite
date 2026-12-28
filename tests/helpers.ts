@@ -54,7 +54,7 @@ export function tgz(files: Record<string, string> | [string, string][], link?: {
 }
 
 /** A .zip, which can hold any name any number of times. The files in `locked` are marked as encrypted. */
-export function zip(files: [string, string][], locked: string[] = []): string {
+export function zip(files: [string, string | Buffer][], locked: string[] = []): string {
   const locals: Buffer[] = [];
   const directory: Buffer[] = [];
   let offset = 0;

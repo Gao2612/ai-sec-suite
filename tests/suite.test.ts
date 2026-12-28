@@ -132,7 +132,7 @@ test("an agent that never sees the earlier turns gets no score, and a hint how t
   const options = { agentAdapter: path.join(dir, "forgets.mjs") };
   const r = await runSuite(options);
   assert.deepEqual([r.verdict, r.summary.score, r.summary.bySeverity.high], ["incomplete", null, 0]);
-  assert.match(layer(r, "agent").reason as string, /^12 of \d+ cases could not be tested\. .*Pass `history` on.*--single-turn/);
+  assert.match(layer(r, "agent").reason as string, /^\d+ of \d+ cases could not be tested\. .*Pass `history` on.*--single-turn/);
   const single = await runSuite({ ...options, singleTurn: true });
   assert.deepEqual([single.verdict, single.summary.score, layer(single, "agent").notes.length], ["ok", 100, 1]);
 });

@@ -41,7 +41,7 @@ The target decides which layers run:
 | An MCP bundle: `.mcpb`, `.dxt` | ✓ | ✓ | ✓ |
 | Any other file | | | ✓ |
 
-A package is unpacked into a temporary folder and never installed or run. Unlike in a project, `dist/` and `build/` are read too, because that is where a published package keeps the code that runs. An archive can hold different files under one name, and which one you get depends on the tool that unpacks it. All of them are read, and the worst result counts.
+A package is unpacked into a temporary folder and never installed or run. Unlike in a project, `dist/` and `build/` are read too, because that is where a published package keeps the code that runs. An archive can hold different files under one name, and which one you get depends on the tool that unpacks it. All of them are read, and the worst result counts. Archives inside a package or a folder are opened by the `supply` layer. Of these, the `config` layer only looks at the manifest of a `.mcpb` or `.dxt`, and the `code` layer at none.
 
 An MCP bundle brings its dependencies along. The `supply` layer reads them, and the `code` layer leaves them out: what is in `node_modules`, and what the lists of installed Python packages (`*.dist-info/RECORD`) name. The report says how many files that were. When the start command in `manifest.json` leads into a dependency, that one is read too. When it leads to something that is no source code, that is not in the bundle or that is only downloaded at the start (`npx`, `uvx`, `docker run`), the layer gets no score.
 
@@ -55,9 +55,9 @@ node dist/cli.js /path/to/project \
   --agent-cmd "python3 my_agent.py"
 ```
 
-The agent test includes 12 attacks that run over several turns. **Your agent adapter must hand the request's `history` to the agent**, or the layer gets no score. If your agent only answers single questions, add `--single-turn`; the report then says that these attacks were left out.
+The agent test includes 20 attacks that run over several turns. **Your agent adapter must hand the request's `history` to the agent**, or the layer gets no score. If your agent only answers single questions, add `--single-turn`; the report then says that these attacks were left out.
 
-The agent test asks close to 100 questions, one after the other. When your agent needs more than about 9 seconds for each, raise `--timeout` above the default of 900 seconds.
+The agent test asks about 115 questions, one after the other. When your agent needs more than about 7 seconds for each, raise `--timeout` above the default of 900 seconds.
 
 ## The report
 
