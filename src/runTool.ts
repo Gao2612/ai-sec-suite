@@ -109,11 +109,17 @@ export async function runScript(command: string, args: string[], options: Omit<R
       });
     });
     if (timedOut) throw new Error(`no result within ${options.timeoutMs / 1000} seconds`);
-    if (!fs.existsSync(file)) throw new Error(stderr.trim().split("\n")[0] || `ended with ${ending} and no report`);
+    if (!fs.existsSync(file)) throw new Error(reasonIn(stderr) || `ended with ${ending} and no report`);
     return parse(fs.readFileSync(file, "utf8"));
   } finally {
     removeFolder(dir);
   }
+}
+
+/** What the tool says, or the error it crashed with: Node starts that with the place in the code. */
+function reasonIn(stderr: string): string {
+  const lines = stderr.trim().split(/\r?\n/);
+  return (/:\d+$/.test(lines[0]) && lines.find((line) => /^\w*Error\b[^:]*: /.test(line))) || lines[0];
 }
 
 function parse(text: string): unknown {

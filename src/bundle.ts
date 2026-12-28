@@ -9,15 +9,15 @@ export const BUNDLE = /\.(?:mcpb|dxt)$/i;
 
 type Files = ReadonlyMap<string, { data: Buffer }>;
 
-export interface Bundle {
-  /** Files that the start command names, and that are in the bundle. */
+export interface Started {
+  /** Files that the start command names, and that are in the bundle or the package. */
   starts: string[];
-  /** What the start command runs, but the source scanner cannot read. */
+  /** What it runs, but the source scanner cannot read. */
   unread: { file: string; reason: string }[];
 }
 
 /** Undefined when there is no manifest that a desktop app could start a server from. */
-export function readBundle(files: Files): Bundle | undefined {
+export function readBundle(files: Files): Started | undefined {
   const server = manifest(files);
   if (server === undefined) return undefined;
   const base = object(server.mcp_config);
@@ -99,7 +99,7 @@ export function dependencyOf(file: string, installed: ReadonlyMap<string, string
 
 const HERE = "${__dirname}";
 /** What the source scanner reads as code. */
-const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|py|go|sh|bash|zsh)$/i;
+export const SOURCE = /\.(?:[cm]?[jt]s|[jt]sx|py|go|sh|bash|zsh)$/i;
 /** Options in front of a file that is not run. */
 const TAKES_A_FILE = /^--(?:env-file(?:-if-exists)?|directory|project|config|with-requirements)$/;
 
@@ -115,7 +115,7 @@ function mentioned(text: string): string[] {
   return [...text.replaceAll("${/}", "/").matchAll(/\$\{__dirname\}[\\/]+([^\s"';,:]+)/g)].map(([, name]) => clean(name));
 }
 
-function clean(file: string): string {
+export function clean(file: string): string {
   return path.posix.normalize(file.replaceAll("\\", "/")).replace(/^(?:\.{0,2}\/)+|^\.$|\/$/g, "");
 }
 
@@ -144,10 +144,10 @@ function manifest(files: Files): Record<string, unknown> | undefined {
   }
 }
 
-function object(value: unknown): Record<string, unknown> {
+export function object(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
-function strings(value: unknown): string[] {
+export function strings(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
 }

@@ -45,6 +45,8 @@ node dist/cli.js . --exclude tests --format json --output report.json
 
 MCP 安装包自带依赖。`supply` 层会读这些依赖，`code` 层不读：包括 `node_modules` 里的，以及 Python 安装清单（`*.dist-info/RECORD`）列出的文件，报告会写明有多少个。如果 `manifest.json` 里的启动命令指向某个依赖，那个依赖也会读。如果启动的不是源代码、不在安装包里，或者启动时才下载（`npx`、`uvx`、`docker run`），这一层不给分。
 
+npm 包也一样：看 `bin`、`main`、`exports` 启动什么，以及包自己的代码按相对路径加载什么。程序在 `node_modules` 里就读它；如果是压缩混淆过的文件（`.min.js`）、不是源代码，或者命令对应的文件不在包里，扫描器会直接略过，所以这一层不给分。其他 `.min.js` 文件只计数。运行时才拼出来的路径查不到。
+
 `code` 层的规则是为 MCP 服务器、Agent 和 AI 应用写的，用在模板引擎这类普通库上会误报。所以查包时，只有包名、关键词或依赖表明它是这类软件，才会跑这一层，否则报告里写成没测。用 `--layers code,supply,config` 可以强制跑。
 
 后两层测的是能跑起来的东西，所以要给一个适配器，有没有目标都行。适配器怎么写，见[文档摄取基准](https://github.com/Gao2612/local-ai-ingestion-bench/blob/main/README.zh-CN.md)和[抗注入红队](https://github.com/Gao2612/agent-injection-redteam/blob/main/README.zh-CN.md)的说明。

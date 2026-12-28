@@ -45,6 +45,8 @@ A package is unpacked into a temporary folder and never installed or run. Unlike
 
 An MCP bundle brings its dependencies along. The `supply` layer reads them, and the `code` layer leaves them out: what is in `node_modules`, and what the lists of installed Python packages (`*.dist-info/RECORD`) name. The report says how many files that were. When the start command in `manifest.json` leads into a dependency, that one is read too. When it leads to something that is no source code, that is not in the bundle or that is only downloaded at the start (`npx`, `uvx`, `docker run`), the layer gets no score.
 
+The same holds for an npm package: what `bin`, `main` or `exports` start, and what the package's own code loads by a relative path. A program in `node_modules` is read. A minified file, one that is no source code, or a command that is not in the package costs the layer its score, because the scanner passes over it. Other minified files are only counted. A path that the code puts together while it runs is not followed.
+
 The rules of the `code` layer are made for MCP servers, agents and AI apps. On ordinary libraries such as template engines they raise false alarms, so for a package this layer only runs when its name, keywords or dependencies say that it is one. Otherwise the report lists the layer as not tested. `--layers code,supply,config` runs it anyway.
 
 The last two layers test something that runs, so they need an adapter, with or without a target. How to write one is described in the README of [the ingestion bench](https://github.com/Gao2612/local-ai-ingestion-bench#benchmarking-your-own-parser---adapter) and of [the red-team harness](https://github.com/Gao2612/agent-injection-redteam#readme).

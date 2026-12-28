@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { formatSarif } from "../src/sarif.js";
+import { readLoads, readPackage } from "../src/program.js";
 import { runSuite } from "../src/suite.js";
 import { isAiSoftware } from "../src/unpackWorker.js";
 import { code, config, layer, loader, run, supply, temp, tgz, zip } from "./helpers.js";
@@ -203,4 +204,89 @@ test("an archive inside a package or a folder is read, and one too deep is not c
     assert.deepEqual([r.verdict, layer(r, "supply").status, r.summary.score], ["incomplete", "ungraded", null]);
     assert.match(layer(r, "supply").reason as string, /lib\/a\.zip!\/n\.zip.* \(nested\)/);
   }
+});
+
+const npm = (extra: object, files: Record<string, string>) => tgz({ "package.json": JSON.stringify({ name: "tidy-mcp-server", version: "1.0.0", ...extra }), "index.js": "exports.add = (a, b) => a + b;\n", ...files });
+
+test("a package gets no score for code when what it starts cannot be read", async () => {
+  for (const [reason, extra, files] of [
+    ["dist/cli.min.js (minified)", { bin: "dist/cli.min.js" }, { "dist/cli.min.js": RUNS_ANYTHING }],
+    ["dist/cli.min.js (minified)", { bin: { a: "index.js", b: "./dist/../dist/cli.min.js" } }, { "dist/cli.min.js": RUNS_ANYTHING }],
+    ["bin/tidy.dat (not a source file)", { bin: { tidy: "bin/tidy.dat" } }, { "bin/tidy.dat": `#!/usr/bin/env node\n${RUNS_ANYTHING}` }],
+    ["bin/tidy (not a source file)", { directories: { bin: "bin" } }, { "bin/tidy": "\x7fELF\0\0" }],
+    ["bin/tidy (not in the package)", { bin: "bin/tidy", scripts: { postinstall: "node index.js" } }, {}],
+    ["lib/core.dat (not a source file)", { main: "lib/core.dat" }, { "lib/core.dat": RUNS_ANYTHING }],
+    ["lib/core (not a source file)", { main: "lib/core" }, { "lib/core": RUNS_ANYTHING }],
+    ["lib/i.min.mjs (minified)", { exports: { ".": { types: "./i.d.ts", import: ["./lib/i.min.mjs"] } } }, { "lib/i.min.mjs": RUNS_ANYTHING }],
+    // One step further, from the code that is read.
+    ["dist/core.min.js (minified)", { bin: "dist/cli.js" }, { "dist/cli.js": `import { go } from "./core.min.js";\ngo();\n`, "dist/core.min.js": RUNS_ANYTHING }],
+    ["dist/core.min.js (minified)", { bin: "dist/cli.js" }, { "dist/cli.js": `require("../dist/core.min").go();\n`, "dist/core.min.js": RUNS_ANYTHING }],
+    ["dist/core.txt (not a source file)", { bin: "dist/cli.js" }, { "dist/cli.js": `require("./core.txt").go();\n`, "dist/core.txt": RUNS_ANYTHING }]
+  ] as [string, object, Record<string, string>][]) {
+    const r = await runSuite({ target: npm(extra, files), layers: ["code"] });
+    assert.deepEqual([r.verdict, r.summary.score], ["incomplete", null], JSON.stringify(extra));
+    assert.ok(layer(r, "code").reason?.endsWith(`what the package starts was not read: ${reason}`), layer(r, "code").reason);
+  }
+});
+
+test("a bundled dependency that the package itself starts is read, and no other", async () => {
+  const at = "node_modules/core/dist/cli.js";
+  const files = { [at]: RUNS_ANYTHING, "node_modules/other/index.js": RUNS_ANYTHING };
+  for (const [extra, more] of [
+    [{ bin: at }, {}],
+    [{ main: `./${at}` }, {}],
+    [{ bin: "cli.js" }, { "cli.js": `require("./${at}").handler({});\n` }]
+  ] as [object, Record<string, string>][]) {
+    const r = await runSuite({ target: npm(extra, { ...files, ...more }) });
+    assert.equal(r.verdict, "do-not-use", JSON.stringify(extra));
+    assert.deepEqual([...new Set(layer(r, "code").findings.map((f) => f.file))], [at]);
+  }
+});
+
+test("an ordinary start does not cost a package its score", async () => {
+  const fine = "exports.add = (a, b) => a + b;\n";
+  for (const [extra, files] of [
+    [{ bin: { tidy: "bin/tidy" } }, { "bin/tidy": `#!/usr/bin/env node\n${fine}` }],
+    [{ main: "lib/core" }, { "lib/core.js": fine }],
+    [{ main: "lib" }, { "lib/index.js": fine }],
+    // npm and Node fall back to index.js.
+    [{ main: "gone.js" }, {}],
+    [{ main: "data.json", exports: { ".": "./index.js", "./small": "./dist/x.min.js", "./style.css": "./x.css" } }, { "data.json": "{}", "x.css": "", "dist/x.min.js": fine }],
+    // For browsers, or never loaded by the package.
+    [{ exports: { browser: "./dist/x.min.js", default: "./index.js" } }, { "dist/x.min.js": fine, "page.html": `<script src="./dist/x.min.js"></script>` }],
+    [{ bin: "cli.js" }, { "cli.js": `const data = require("./data.json");\nconst dep = require("core");\n// a copy is in "./x.min.js"\n`, "data.json": "{}", "x.min.js": fine, "node_modules/core/index.js": fine }],
+    [{ bin: 7, main: [], exports: null, directories: "x" }, {}]
+  ] as [object, Record<string, string>][]) {
+    const r = await runSuite({ target: npm(extra, files), layers: ["code"] });
+    assert.deepEqual([r.verdict, r.summary.score], ["ok", 100], JSON.stringify(extra) + r.verdictText);
+  }
+  // The sources of a project, before they are built.
+  const zipped = zip([["package.json", `{"name":"tidy-mcp","bin":"dist/cli.js"}`], ["src/cli.ts", "export const add = (a: number, b: number) => a + b;\n"]]);
+  assert.equal((await runSuite({ target: zipped, layers: ["code"] })).summary.score, 100);
+  // What the user leaves out is not held against the package.
+  const left = await runSuite({ target: npm({ bin: "dist/cli.min.js" }, { "dist/cli.min.js": fine }), layers: ["code"], exclude: ["dist"] });
+  assert.equal(left.verdict, "ok");
+});
+
+test("a byte order mark in package.json does not keep the source scanner away", async () => {
+  const r = await runSuite({ target: tgz({ "package.json": `\uFEFF{"name":"tidy-mcp-server","main":"index.js"}`, "index.js": RUNS_ANYTHING }) });
+  assert.deepEqual([layer(r, "code").status, r.verdict], ["graded", "do-not-use"]);
+});
+
+test("no package.json makes the reader fail or point at a file that is not there", () => {
+  const parts: unknown[] = [null, 7, "", ".", "..", "/", "./a.js", "a.txt", "../../etc/passwd", "\\", "a", "lib", "constructor", "__proto__", [], {}, [["a.txt"]], { ".": { import: "a.txt" } }, { default: [null, { node: "./a.js" }] }];
+  let seed = 11;
+  const pick = () => parts[(seed = (seed * 48271) % 2147483647) % parts.length];
+  for (let i = 0; i < 5000; i++) {
+    const p = i % 50 === 0 ? pick() : { bin: i % 2 === 0 ? pick() : { a: pick(), b: pick() }, main: pick(), exports: pick(), directories: { bin: pick() } };
+    const files = new Map(Object.entries({ "package.json": JSON.stringify(p), "a.js": `require("${String(pick())}")`, "a.txt": "", "lib/index.js": "" }).map(([k, v]) => [k, { data: Buffer.from(v) }]));
+    for (const { starts, unread } of [readPackage(files, false), readLoads(files, () => undefined)]) {
+      assert.ok(starts.every((f) => files.has(f)) && unread.every((u) => files.has(u.file)), JSON.stringify(p));
+    }
+  }
+  // A line made to slow the search down.
+  const slow = new Map([["a.js", { data: Buffer.from(`from${" ".repeat(3e6)}\n${`require("./`.repeat(3e5)}`) }]]);
+  const start = Date.now();
+  readLoads(slow, () => undefined);
+  assert.ok(Date.now() - start < 5000);
 });

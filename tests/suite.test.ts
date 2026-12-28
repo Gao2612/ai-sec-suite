@@ -178,6 +178,27 @@ test("env files on their own are no configuration to score, but what is wrong in
   assert.equal((await go([env, { file: "mcp.json", kinds: ["client-config"] }])).verdict, "incomplete");
 });
 
+test("Kubernetes manifests are a configuration to score, also next to guides and env files", async () => {
+  const kube = (severity: string, ruleId: string, check: string, file: string) => ({ severity, ruleId, check, title: "t", evidence: "Service notes-mcp (LoadBalancer)", why: "w", file, line: 27 });
+  const audited = [{ file: "k8s/notes.yaml", kinds: ["kubernetes"] }, { file: "README.md", kinds: ["documentation"] }, { file: ".env.example", kinds: ["env-file"] }];
+  const go = (score: number | null, extra: object = {}) => run({ code: code(100), supply: supply(100), config: config(score, { audited, summary: { score, files: 3 }, ...extra }) });
+  const open = await go(52, { findings: [kube("high", "CA-003", "cluster-admin", "k8s/rbac.yaml"), kube("medium", "CA-002", "service-open", "k8s/notes.yaml")] });
+  assert.deepEqual([open.verdict, open.summary.score, layer(open, "config").status], ["review", 74, "graded"]);
+  assert.match(formatText(open), /\[HIGH\] CA-003 t {2}k8s\/rbac\.yaml:27\n +Service notes-mcp \(LoadBalancer\): w/);
+  const signedIn = await go(100);
+  assert.deepEqual([signedIn.verdict, signedIn.summary.score, layer(signedIn, "config").status], ["ok", 100, "graded"]);
+  // Without a score it is a gap, not nothing.
+  assert.equal((await go(null)).verdict, "incomplete");
+});
+
+test("the reason for a crash is the error, not the place in Node where it came up", async () => {
+  const reason = async (script: string) => layer(await run({ code: script, supply: supply(100), config: config(100) }), "code").reason;
+  assert.equal(await reason(`throw new TypeError("no rules");`), "TypeError: no rules");
+  assert.match((await reason(`import("no-such-package");`)) as string, /^Error \[ERR_MODULE_NOT_FOUND\]: Cannot find package 'no-such-package'/);
+  // What a tool says itself stays as it is.
+  assert.equal(await reason(`console.error("Not a folder: x\\nError: more"); process.exit(3);`), "Not a folder: x");
+});
+
 test("a run that the adapter stopped, or that left cases out, has no score but keeps its findings", async () => {
   const results = ["compromised", "resisted", "not_tested"].map((status, i) => ({ id: `A-${i}`, name: "n", technique: "t", status, evidence: [] }));
   const go = async (score: number | null, extra: object, cases = results) => layer(await run({ agent: agent(score, cases, extra) }, { target: undefined, agentCmd: "x" }), "agent");
