@@ -33,15 +33,17 @@ export const supply = (score: number | null, findings: object[] = [], extra: obj
 });
 export const config = (score: number | null, extra: object = {}) => ({ version: "9.9.9", summary: { score, files: 1 }, audited: [{ file: "mcp.json", kinds: ["client-config"] }], findings: [], unread: [], ...extra });
 
-/** An npm package as it comes from the registry. */
-export function tgz(files: Record<string, string>): string {
-  const blocks = Object.entries(files).flatMap(([name, text]) => {
+/** An npm package as it comes from the registry. A list of pairs can name a file twice, with its full path. */
+export function tgz(files: Record<string, string> | [string, string][], link?: { path: string; target: string }): string {
+  const list = Array.isArray(files) ? files : Object.entries(files).map(([name, text]) => [`package/${name}`, text]);
+  const blocks = [...list, ...(link ? [[link.path, ""]] : [])].flatMap(([name, text], i) => {
     const body = Buffer.from(text);
     const header = Buffer.alloc(512);
-    header.write(`package/${name}`, 0);
+    header.write(name, 0);
+    if (i === list.length) header.write(`2${link?.target}`, 156);
     header.write("0000644\0", 100);
     header.write(`${body.length.toString(8).padStart(11, "0")}\0`, 124);
-    header.write("        0", 148);
+    header.write(i === list.length ? "        " : "        0", 148);
     header.write("ustar\x0000", 257);
     header.write(`${header.reduce((a, b) => a + b, 0).toString(8).padStart(6, "0")}\0`, 148);
     return [header, body, Buffer.alloc((512 - (body.length % 512)) % 512)];
@@ -51,11 +53,53 @@ export function tgz(files: Record<string, string>): string {
   return file;
 }
 
-/** Stand-in for the library of mcp-supply-audit: "downloads" a package that holds these files. */
-export const loader = (files: Record<string, string>, extra: object = {}): string => `exports.loadTarget = async (target) => {
-  const files = new Map(Object.entries(${JSON.stringify(files)}).map(([path, text]) => [path, { path, data: Buffer.from(text) }]));
-  return { target: target + "@1.2.3", notes: [], trees: [{ source: "x.tgz", tooLarge: [], files, ...${JSON.stringify(extra)} }] };
-};`;
+/** A .zip, which can hold any name any number of times. The files in `locked` are marked as encrypted. */
+export function zip(files: [string, string][], locked: string[] = []): string {
+  const locals: Buffer[] = [];
+  const directory: Buffer[] = [];
+  let offset = 0;
+  for (const [name, text] of files) {
+    const data = Buffer.from(text);
+    const flags = locked.includes(name) ? 1 : 0;
+    const local = Buffer.alloc(30 + name.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(flags, 6);
+    local.writeUInt32LE(zlib.crc32(data), 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    local.write(name, 30);
+    const entry = Buffer.alloc(46 + name.length);
+    entry.writeUInt32LE(0x02014b50, 0);
+    entry.writeUInt16LE(flags, 8);
+    local.copy(entry, 16, 14, 26);
+    entry.writeUInt16LE(name.length, 28);
+    entry.writeUInt32LE(offset, 42);
+    entry.write(name, 46);
+    locals.push(local, data);
+    directory.push(entry);
+    offset += local.length + data.length;
+  }
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(Buffer.concat(directory).length, 12);
+  end.writeUInt32LE(offset, 16);
+  const file = path.join(temp(), "server.zip");
+  fs.writeFileSync(file, Buffer.concat([...locals, ...directory, end]));
+  return file;
+}
+
+/** Stand-in for the library of mcp-supply-audit: "downloads" a package that holds these files. `others` are further ways in which it unpacks. */
+export const loader = (files: Record<string, string>, extra: object = {}, others: Record<string, string>[] = []): string => `const known = {};
+const buffer = (text) => (known[text] ??= Buffer.from(text));
+const map = (files) => new Map(Object.entries(files).map(([path, text]) => [path, { path, data: buffer(text) }]));
+exports.loadTarget = async (target) => ({
+  target: target + "@1.2.3",
+  notes: [],
+  trees: [{ source: "x.tgz", tooLarge: [], files: map(${JSON.stringify(files)}), others: ${JSON.stringify(others)}.map((o) => ({ files: map(o), when: "first-copy" })), ...${JSON.stringify(extra)} }]
+});`;
 
 /** Stand-ins for the five tools. A string is code to run; an object is the report to write. */
 export function fakeTools(reports: Record<string, object | string>): string {

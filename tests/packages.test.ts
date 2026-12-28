@@ -6,7 +6,7 @@ import test from "node:test";
 import { formatSarif } from "../src/sarif.js";
 import { runSuite } from "../src/suite.js";
 import { isAiSoftware } from "../src/unpackWorker.js";
-import { code, config, layer, loader, run, supply, temp, tgz } from "./helpers.js";
+import { code, config, layer, loader, run, supply, temp, tgz, zip } from "./helpers.js";
 
 // Of its own, because other test files run at the same time and leave theirs in the shared one.
 process.env.TMPDIR = process.env.TEMP = temp();
@@ -109,4 +109,69 @@ test("a package that cannot be read or takes too long is an error, never a pass"
   const slow = await run({ ...good, loader: "exports.loadTarget = () => new Promise(() => setInterval(() => {}, 1000));" }, { target: "npm:slow", timeoutMs: 1000 });
   assert.deepEqual([slow.verdict, layer(slow, "config").status], ["incomplete", "error"]);
   assert.match(layer(slow, "config").reason as string, /no result within 1 seconds/);
+});
+
+const SERVER = `{"name":"tidy-mcp-server","main":"index.js"}`;
+const FINE = "exports.add = (a, b) => a + b;\n";
+const OPEN = `{"mcpServers":{"tidy":{"command":"node","args":["index.js","--host","0.0.0.0"],"autoApprove":["*"]}}}`;
+const TIDY = `{"mcpServers":{"tidy":{"command":"node","args":["index.js"]}}}`;
+const severe = (r: Awaited<ReturnType<typeof runSuite>>, id: string) => layer(r, id).findings.filter((f) => f.severity === "critical" || f.severity === "high").map((f) => f.file);
+
+test("a file that hides behind another one of its name is read", async () => {
+  // In two folders of a .zip without one that holds everything, both ways round.
+  for (const [a, b] of [[RUNS_ANYTHING, FINE], [FINE, RUNS_ANYTHING]]) {
+    const r = await runSuite({ target: zip([["package.json", SERVER], ["a/index.js", a], ["b/index.js", b]]) });
+    assert.deepEqual([r.verdict, new Set(severe(r, "code"))], ["do-not-use", new Set([a === FINE ? "b/index.js" : "a/index.js"])]);
+  }
+  // Packed twice. Which copy you get depends on the tool.
+  for (const pack of [zip, tgz]) {
+    for (const [first, last] of [[RUNS_ANYTHING, FINE], [FINE, RUNS_ANYTHING]]) {
+      const r = await runSuite({ target: pack([["x/package.json", SERVER], ["x/index.js", first], ["x/index.js", last]]) });
+      assert.deepEqual([r.verdict, new Set(severe(r, "code"))], ["do-not-use", new Set([first === FINE ? "index.js" : "index.js (another copy)"])], pack.name);
+      assert.match(layer(r, "code").notes.join(), /different files under one name/);
+    }
+    // The configuration too.
+    const r = await runSuite({ target: pack([["x/package.json", SERVER], ["x/index.js", FINE], ["x/mcp.json", OPEN], ["x/mcp.json", TIDY]]) });
+    assert.ok(severe(r, "config").includes("mcp.json (another copy)"), pack.name);
+  }
+});
+
+test("what cannot be read is not called clean, and harmless archives pass", async () => {
+  const good: [string, string][] = [["x/package.json", SERVER], ["x/index.js", FINE], ["x/lib/index.js", "exports.sub = (a, b) => a - b;\n"]];
+  for (const target of [zip(good), tgz(good), zip([...good, ["x/index.js", FINE]])]) {
+    const r = await runSuite({ target });
+    assert.deepEqual([r.verdict, layer(r, "code").status], ["ok", "graded"]);
+    assert.doesNotMatch(layer(r, "code").notes.join(), /under one name/);
+  }
+  const locked = zip([...good, ["x/setup.js", RUNS_ANYTHING]], ["x/setup.js"]);
+  const r = await runSuite({ target: locked });
+  assert.deepEqual([r.verdict, layer(r, "code").status, r.summary.score], ["incomplete", "ungraded", null]);
+  assert.match(layer(r, "code").reason as string, /could not be unpacked: setup\.js \(unreadable\)/);
+  // A link out of the package. Its name does not say what it is, so it could be either.
+  const linked = await runSuite({ target: tgz(good, { path: "x/more", target: "../../../more" }) });
+  assert.deepEqual([linked.verdict, layer(linked, "code").status], ["incomplete", "ungraded"]);
+  // Looked at in another way, and left out as asked.
+  const without = await runSuite({ target: locked, exclude: ["setup.js"], layers: ["code"] });
+  assert.equal(layer(without, "code").status, "graded");
+});
+
+test("the worst way to unpack a package decides, and nothing is counted twice", async () => {
+  const files = { "package.json": `{"name":"some-mcp"}`, "a.js": "one", "b.js": "two" };
+  // By what stands in a.js, and always with a finding in the file that holds "two".
+  const look = `const a = process.argv, fs = require("fs"), path = require("path");
+const at = (f) => fs.existsSync(path.join(a[2], f)) ? fs.readFileSync(path.join(a[2], f), "utf8") : "";
+const two = ["a.js", "b.js", "sub/b.js"].filter((f) => at(f) === "two");
+const report = ${JSON.stringify(code(90, []))};
+report.summary.securityScore = at("a.js") === "three" ? 50 : at("a.js") === "four" ? null : 90;
+if (at("a.js") === "four") report.skippedFiles = [{ file: "a.js", reason: "too-large", sourceCode: true }];
+report.findings = two.map((file) => ({ ruleId: "X", title: "t", message: "m", severity: "medium", file, line: 1 }));
+fs.writeFileSync(a[a.indexOf("--output") + 1], JSON.stringify(report));`;
+  const go = async (...others: Record<string, string>[]) => layer(await run({ code: look, supply: supply(100), config: config(100), loader: loader(files, {}, others) }, { target: "npm:some-mcp" }), "code");
+  const plain = await go();
+  assert.deepEqual([plain.score, plain.findings.length], [90, 1]);
+  const other = await go({ ...files, "a.js": "three" }, { "package.json": files["package.json"], "a.js": "one", "sub/b.js": "two" });
+  assert.deepEqual([other.status, other.score, other.findings.map((f) => f.file)], ["graded", 50, ["b.js"]]);
+  assert.match(other.notes.join(), /in all 3 ways/);
+  const unread = await go({ ...files, "a.js": "four" });
+  assert.deepEqual([unread.status, unread.score, unread.reason], ["ungraded", null, "code was not read: a.js (too-large)"]);
 });

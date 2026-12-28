@@ -38,21 +38,29 @@ export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
       }
       try {
         let args = plan.args;
+        let runs: string[][] | undefined;
         if (packed && layer.needsUnpacking) {
           unpacked = await (unpacking ??= unpack(forTools.target as string, limits));
           if (layer.id === "code" && !unpacked.aiSoftware && options.layers === undefined) {
             layers.push(describe(layer, "skipped", { reason: "made for MCP servers and AI apps, and this package does not say it is one; --layers code reads it anyway" }));
             continue;
           }
-          const folder = layer.plan({ ...forTools, target: unpacked.folder, exclude: options.exclude?.map(unpacked.rename) }, "folder");
-          args = "args" in folder ? folder.args : [];
+          const exclude = options.exclude?.map(unpacked.rename);
+          runs = unpacked.views.map(({ folder }) => {
+            const inFolder = layer.plan({ ...forTools, target: folder, exclude }, "folder");
+            return "args" in inFolder ? inFolder.args : [];
+          });
         } else if (kind === "package" && layer.id === "supply" && unpacked !== undefined) {
           // The very version that the other layers read, should a new one come out right now.
           args = [unpacked.target, ...args.slice(1)];
         }
         options.onLayer?.(layer.title, layer.tool);
-        const report = await runTool(layer.tool, args, { ...limits, isolated: layer.readsTarget });
-        const outcome = packed && layer.needsUnpacking && unpacked !== undefined ? unpacked.complete(layer.id, layer.read(unpacked.restore(report))) : layer.read(report);
+        const outcomes: ToolOutcome[] = [];
+        for (const run of runs ?? [args]) {
+          const report = await runTool(layer.tool, run, { ...limits, isolated: layer.readsTarget });
+          outcomes.push(layer.read(runs !== undefined && unpacked !== undefined ? unpacked.restore(report) : report));
+        }
+        const outcome = runs !== undefined && unpacked !== undefined ? unpacked.complete(layer.id, outcomes, options.exclude) : outcomes[0];
         layers.push(describe(layer, outcome.status, outcome));
       } catch (err) {
         layers.push(describe(layer, "error", { reason: err instanceof Error ? err.message : String(err) }));
