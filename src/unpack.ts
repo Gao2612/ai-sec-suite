@@ -104,8 +104,10 @@ export function combine(outcomes: ToolOutcome[], views: View[]): ToolOutcome {
   };
 }
 
-const CODE = /\.(?:[cm]?[jt]sx?|pyw?|go|sh|bash|html?|vue)$/i;
-const CONFIGURATION = /\.(?:jsonc?|json5|ya?ml|toml|mdx?|mcpb|dxt)$|dockerfile/i;
+const CODE = /\.(?:[cm]?[jt]sx?|pyw?|go|sh|bash|zsh|fish|html?|vue|svelte|rb|php|java|kt|kts|scala|cs|fsx?|rs|c|h|cpp|cxx|hpp|swift|lua|pl|pm|ps1|psm1|bat|cmd)$/i;
+/** A name with no ending can be a program that starts with a shebang, unless it is a document that comes with every package. */
+const NAMELESS_CODE = /(?:^|\/)(?!(?:readme|licen[cs]e|notice|changelog|authors|contributors|copying|dockerfile)$)[^/.]+$/i;
+const CONFIGURATION = /\.(?:jsonc?|json5|ya?ml|toml|ini|conf|cfg|properties|plist|mdx?|mcpb|dxt)$|(?:^|\/)\.env(?:\.[^/]*)?$|dockerfile/i;
 
 function complete(layer: LayerId, outcome: ToolOutcome, { missing, programs, bundled, source, others }: UnpackReport, exclude: string[]): ToolOutcome {
   const left = exclude.map((e) => e.replace(/^\.\/|\/+$/g, "")).filter((e) => e !== "");
@@ -113,7 +115,7 @@ function complete(layer: LayerId, outcome: ToolOutcome, { missing, programs, bun
   const relevant = missing
     .filter((f) => !isLeft(f))
     // What the archive hides can be anything, unless its name says that it belongs to the other layer.
-    .filter(({ file, reason }) => (layer === "code" ? CODE.test(file) || (reason !== undefined && !CONFIGURATION.test(file)) : CONFIGURATION.test(file) || (reason !== undefined && !path.posix.extname(file))))
+    .filter(({ file, reason }) => (layer === "code" ? CODE.test(file) || NAMELESS_CODE.test(file) || (reason !== undefined && !CONFIGURATION.test(file)) : CONFIGURATION.test(file) || (reason !== undefined && !path.posix.extname(file))))
     .map(({ file, reason }) => (reason === undefined ? file : `${file} (${reason})`));
   const built = outcome.findings.filter((f) => (f.severity === "critical" || f.severity === "high") && f.file?.split("/").some((part) => PASSED_OVER.test(part))).length;
   const notes = [
