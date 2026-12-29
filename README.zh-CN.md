@@ -61,6 +61,8 @@ Agent 测试里有 20 个多轮攻击。**你的 Agent 适配器必须把请求�
 
 Agent 测试会一个接一个地问大约 115 个问题。如果每个要超过 7 秒左右，请把 `--timeout` 调到默认的 900 秒以上。
 
+只读文件的三层会同时跑（电脑不止一个处理器时）。两个基准测试排在后面，一个一个跑，这样测你的流程或 Agent 时，不会有别的工具拖慢它。
+
 ## 报告
 
 ```text
@@ -151,7 +153,7 @@ steps:
 
 ## 跟着工具升级
 
-每个工具在 `package.json` 里固定到一个提交。要升级就改提交号，跑 `npm install`，再跑 `npm test` 和 `npm run self-test`。
+每个工具在 `package.json` 里固定到一个提交。要升级就改提交号，跑 `npm install`，再跑 `npm test` 和 `npm run self-test`。`package.json` 和 `package-lock.json` 要一起提交：GitHub Action 用 `npm ci` 安装，两个文件对不上就会停下。
 
 想试还没合并的版本，用 `--tools-dir ~/src`，它会用 `~/src/mcp-desktop-guard` 这样已经构建好的本地副本。
 
