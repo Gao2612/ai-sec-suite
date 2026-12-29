@@ -91,6 +91,15 @@ export function zip(files: [string, string | Buffer][], locked: string[] = []): 
   return file;
 }
 
+/** A Python package as pip installs it. */
+export function wheel(files: Record<string, string>, metadata = "", entryPoints?: string): string {
+  const info = "tidy_mcp-1.0.0.dist-info";
+  const all = { ...files, [`${info}/METADATA`]: `Metadata-Version: 2.1\nName: tidy-mcp\nVersion: 1.0.0\n${metadata}\n`, [`${info}/WHEEL`]: "Wheel-Version: 1.0\n", ...(entryPoints === undefined ? {} : { [`${info}/entry_points.txt`]: entryPoints }) };
+  const file = path.join(temp(), "tidy_mcp-1.0.0-py3-none-any.whl");
+  fs.renameSync(zip(Object.entries(all)), file);
+  return file;
+}
+
 /** Stand-in for the library of mcp-supply-audit: "downloads" a package that holds these files. `others` are further ways in which it unpacks. */
 export const loader = (files: Record<string, string>, extra: object = {}, others: Record<string, string>[] = []): string => `const known = {};
 const buffer = (text) => (known[text] ??= Buffer.from(text));

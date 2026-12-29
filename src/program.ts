@@ -1,5 +1,6 @@
 import path from "node:path";
 import { clean, dependencyOf, object, SOURCE, strings, type Started } from "./bundle.js";
+import { CODE } from "./unpack.js";
 
 type Files = ReadonlyMap<string, { data: Buffer }>;
 
@@ -24,6 +25,50 @@ export function readPackage(files: Files, packed: boolean): Started {
     if (file !== undefined && !DATA.test(file)) found.see(file);
   }
   return found.result();
+}
+
+/** What a Python package starts: the commands that pip puts on the path. Only a built package, a wheel, has the list. */
+export function readWheel(files: Files): Started {
+  const found = new Finds(files);
+  // pip sorts these folders into its own.
+  const placed = new Map<string, string>();
+  for (const name of files.keys()) {
+    const [, kind, rest] = /^[^/]+\.data\/(purelib|platlib|scripts)\/(.+)$/.exec(name) ?? [undefined, "purelib", name];
+    if (kind === "scripts") found.see(name);
+    // A compiled module says in its name which Python it is for.
+    else placed.set(rest.replace(/(?:\.[^./]+)?\.(?:so|pyd)$/, ".so"), name);
+  }
+  let commands = false;
+  for (const line of textOf(files, /^[^/]+\.dist-info\/entry_points\.txt$/).split(/\r?\n/)) {
+    const section = /^\s*\[([^\]]*)\]/.exec(line)?.[1];
+    if (section !== undefined) commands = /^(?:console|gui)_scripts$/i.test(section.trim());
+    const [name, target = ""] = line.split("=", 2);
+    const module = /^[\w.]+/.exec(target.trim())?.[0];
+    if (!commands || name.trim() === "" || /^\s*[#;]/.test(name) || module === undefined) continue;
+    const at = module.replaceAll(".", "/");
+    const file = [`${at}.py`, `${at}/__init__.py`, `${at}.so`, `${at}/__init__.so`].map((f) => placed.get(f)).find((f) => f !== undefined);
+    if (file !== undefined) found.see(file);
+    else found.unread.set(module.slice(0, 200), "not in the package");
+  }
+  return found.result();
+}
+
+/** What a package installs, when it holds no code of its own. Then nothing was read, and its name says nothing about it. */
+export function installsOnly(files: Files): string[] {
+  // setup.py only says how to install it.
+  for (const name of files.keys()) if ((CODE.test(name) && name !== "setup.py" && !name.includes("node_modules/")) || /\.(?:so|pyd|dll|dylib|node|exe|wasm)$/i.test(name)) return [];
+  const p = packageJson(files);
+  const names = [...Object.keys(object(p.dependencies)), ...Object.keys(object(p.optionalDependencies))];
+  for (const line of textOf(files, /^(?:[^/]+\.dist-info\/METADATA|PKG-INFO)$/).split(/\r?\n\r?\n/, 1)[0].split(/\r?\n/)) {
+    // `openai>=1; extra == "ai"` is only an option.
+    if (/^Requires-Dist:/i.test(line) && !/\bextra\s*==/.test(line)) names.push(line.slice("Requires-Dist:".length).trim());
+  }
+  return [...new Set(names.flatMap((n) => /^(?:@[\w.~-]+\/)?\w[\w.~-]*/.exec(n)?.[0].slice(0, 200) ?? []))];
+}
+
+function textOf(files: Files, name: RegExp): string {
+  for (const [file, { data }] of files) if (name.test(file)) return data.toString("utf8");
+  return "";
 }
 
 /**

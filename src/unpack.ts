@@ -105,12 +105,12 @@ export function combine(outcomes: ToolOutcome[], views: View[]): ToolOutcome {
   };
 }
 
-const CODE = /\.(?:[cm]?[jt]sx?|pyw?|go|sh|bash|zsh|fish|html?|vue|svelte|rb|php|java|kt|kts|scala|cs|fsx?|rs|c|h|cpp|cxx|hpp|swift|lua|pl|pm|ps1|psm1|bat|cmd)$/i;
+export const CODE = /\.(?:[cm]?[jt]sx?|pyw?|go|sh|bash|zsh|fish|html?|vue|svelte|rb|php|java|kt|kts|scala|cs|fsx?|rs|c|h|cpp|cxx|hpp|swift|lua|pl|pm|ps1|psm1|bat|cmd)$/i;
 /** A name with no ending can be a program that starts with a shebang, unless it is a document that comes with every package. */
 const NAMELESS_CODE = /(?:^|\/)(?!(?:readme|licen[cs]e|notice|changelog|authors|contributors|copying|dockerfile)$)[^/.]+$/i;
 const CONFIGURATION = /\.(?:jsonc?|json5|ya?ml|toml|ini|conf|cfg|properties|plist|mdx?|mcpb|dxt)$|(?:^|\/)\.env(?:\.[^/]*)?$|dockerfile/i;
 
-function complete(layer: LayerId, outcome: ToolOutcome, { missing, isBundle, programs, bundled, source, others }: UnpackReport, exclude: string[]): ToolOutcome {
+function complete(layer: LayerId, outcome: ToolOutcome, { missing, isBundle, programs, installsOnly, bundled, source, others }: UnpackReport, exclude: string[]): ToolOutcome {
   const left = exclude.map((e) => e.replace(/^\.\/|\/+$/g, "")).filter((e) => e !== "");
   const isLeft = ({ file }: { file: string }) => left.some((e) => file === e || file.startsWith(`${e}/`));
   const relevant = missing
@@ -125,14 +125,16 @@ function complete(layer: LayerId, outcome: ToolOutcome, { missing, isBundle, pro
     ...(layer === "code" && bundled > 0 ? [`Bundled dependencies and minified files were not read by this layer (files: ${bundled})`] : []),
     ...(others.length > 0 ? [`Only ${source} was read by this layer, not ${others.join(", ")}`] : [])
   ];
+  const elsewhere = layer === "code" ? installsOnly : [];
   // The scanner passes over what is no source code without a word, and here it is what runs.
   const unreadable = layer === "code" ? [...new Map(programs.filter((f) => !isLeft(f)).map(({ file, reason }) => [file, `${file} (${reason})`])).values()] : [];
   const reasons = [
     ...(outcome.status === "ungraded" && outcome.reason !== undefined ? [outcome.reason] : []),
     ...(relevant.length > 0 ? [`files could not be unpacked: ${firstOf(relevant)}`] : []),
+    ...(elsewhere.length > 0 ? [`the package holds no code of its own, and what it installs was not read: ${firstOf(elsewhere)}`] : []),
     ...(unreadable.length > 0 ? [`what the ${isBundle ? "bundle" : "package"} starts was not read: ${firstOf(unreadable)}`] : [])
   ];
-  if (relevant.length === 0 && unreadable.length === 0) return { ...outcome, notes };
+  if (relevant.length === 0 && unreadable.length === 0 && elsewhere.length === 0) return { ...outcome, notes };
   return { ...outcome, notes, status: "ungraded", score: null, reason: reasons.join("; ") };
 }
 

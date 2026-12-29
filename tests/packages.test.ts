@@ -4,10 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { formatSarif } from "../src/sarif.js";
-import { readLoads, readPackage } from "../src/program.js";
+import { installsOnly, readLoads, readPackage, readWheel } from "../src/program.js";
 import { runSuite } from "../src/suite.js";
 import { isAiSoftware } from "../src/unpackWorker.js";
-import { code, config, layer, loader, run, supply, temp, tgz, zip } from "./helpers.js";
+import { code, config, layer, loader, run, supply, temp, tgz, wheel, zip } from "./helpers.js";
 
 // Of its own, because other test files run at the same time and leave theirs in the shared one.
 process.env.TMPDIR = process.env.TEMP = temp();
@@ -229,6 +229,59 @@ test("a package gets no score for code when what it starts cannot be read", asyn
   }
 });
 
+const ADD = "def add(a, b):\n    return a + b\n";
+
+test("a package whose code is all in other packages is not called clean", async () => {
+  const readme = { "README.md": "# Tidy" };
+  for (const [target, names] of [
+    [wheel({}, "Requires-Dist: tidy-core[server]==1.0.0\nRequires-Dist: rich ; extra == 'x'"), "tidy-core"],
+    [wheel({}, "Requires-Dist: tidy-core\nRequires-Dist: tidy-web (>=2)", "[console_scripts]\ntidy = tidy.cli:app\n"), "tidy-core, tidy-web"],
+    [tgz({ "package.json": `{"name":"tidy-mcp","dependencies":{"@tidy/core":"1.0.0"}}`, ...readme }), "@tidy/core"],
+    [tgz({ "package.json": `{"name":"tidy-mcp","optionalDependencies":{"a":"1","b":"1","c":"1","d":"1"},"bin":"node_modules/a/cli.js"}`, ...readme }), "a, b, c and 1 more"]
+  ]) {
+    const r = await runSuite({ target });
+    assert.deepEqual([r.verdict, r.summary.score, layer(r, "code").status], ["incomplete", null, "ungraded"], names);
+    assert.equal(layer(r, "code").reason, `the package holds no code of its own, and what it installs was not read: ${names}`);
+  }
+});
+
+test("a Python package gets no score for code when a command of it starts something else", async () => {
+  const so = "\x7fELF\0\0";
+  for (const [reason, files, entryPoints] of [
+    ["tidy_core.cli (not in the package)", { "tidy/__init__.py": ADD }, "[console_scripts]\ntidy = tidy_core.cli:main\n"],
+    ["tidy.gone (not in the package)", { "tidy/__init__.py": ADD }, "; a comment\n[GUI_Scripts]\n  tidy=tidy.gone:main [extra]\n"],
+    ["tidy/cli.cpython-312-x86_64-linux-gnu.so (not a source file)", { "tidy/__init__.py": ADD, "tidy/cli.cpython-312-x86_64-linux-gnu.so": so }, "[console_scripts]\ntidy = tidy.cli:main\n"],
+    ["tidy_mcp-1.0.0.data/scripts/tidy (not a source file)", { "tidy/__init__.py": ADD, "tidy_mcp-1.0.0.data/scripts/tidy": so }, undefined]
+  ] as [string, Record<string, string>, string | undefined][]) {
+    const r = await runSuite({ target: wheel(files, "", entryPoints), layers: ["code"] });
+    assert.deepEqual([r.verdict, r.summary.score], ["incomplete", null], reason);
+    assert.equal(layer(r, "code").reason, `what the package starts was not read: ${reason}`);
+  }
+});
+
+test("an ordinary Python package keeps its score, and one without any code has none to lose", async () => {
+  const needs = "Requires-Dist: rich";
+  for (const target of [
+    wheel({ "tidy/__init__.py": "", "tidy/cli.py": ADD }, needs, "[console_scripts]\ntidy = tidy.cli:main\n\n[tidy.plugins]\nother = elsewhere.plugin:Plugin\n"),
+    wheel({ "tidy/__init__.py": ADD }, needs, "[console_scripts]\ntidy = tidy:main\ntidy-again = tidy:cli.group\n"),
+    wheel({ "tidy.py": ADD }, needs, "[console_scripts]\ntidy = tidy:main\n"),
+    wheel({ "tidy_mcp-1.0.0.data/purelib/tidy/cli.py": ADD, "tidy_mcp-1.0.0.data/scripts/tidy": `#!python\n${ADD}` }, needs, "[console_scripts]\ntidy = tidy.cli:main\n"),
+    // No commands, or a list that says nothing.
+    wheel({ "tidy/__init__.py": ADD }, needs),
+    wheel({ "tidy/__init__.py": ADD }, needs, "[console_scripts]\n= \nbroken\nx = :main\n")
+  ]) {
+    const r = await runSuite({ target, layers: ["code"] });
+    assert.deepEqual([r.verdict, r.summary.score], ["ok", 100], r.verdictText);
+  }
+  // Only texts, such as skills for an agent. What an extra would install is not installed.
+  for (const target of [wheel({ "skills/a.md": "# A" }, "Requires-Dist: rich; extra == 'x'"), tgz({ "package.json": `{"name":"tidy-mcp","devDependencies":{"x":"1"}}`, "SKILL.md": "# A" })]) {
+    assert.notEqual(layer(await runSuite({ target }), "code").status, "ungraded");
+  }
+  // A project that is yet to be built says what it needs, not what it is.
+  const project = await runSuite({ target: zip([["package.json", `{"name":"tidy-mcp","dependencies":{"x":"1"}}`]]) });
+  assert.notEqual(layer(project, "code").status, "ungraded");
+});
+
 test("a bundled dependency that the package itself starts is read, and no other", async () => {
   const at = "node_modules/core/dist/cli.js";
   const files = { [at]: RUNS_ANYTHING, "node_modules/other/index.js": RUNS_ANYTHING };
@@ -286,7 +339,14 @@ test("no package.json makes the reader fail or point at a file that is not there
   }
   // A line made to slow the search down.
   const slow = new Map([["a.js", { data: Buffer.from(`from${" ".repeat(3e6)}\n${`require("./`.repeat(3e5)}`) }]]);
+  const wide = new Map([
+    ["x.dist-info/entry_points.txt", { data: Buffer.from(`[console_scripts]\n${"a".repeat(1e6)}\n${" ".repeat(1e6)}=${" ".repeat(1e6)}\n${Array.from({ length: 1e5 }, (_, i) => `a${i} = m${i}.b:c`).join("\n")}`) }],
+    ["x.dist-info/METADATA", { data: Buffer.from(`Requires-Dist:${" ".repeat(1e6)}\n${"Requires-Dist: a\n".repeat(1e5)}`) }],
+    ...Array.from({ length: 2e4 }, (_, i) => [`m${i}/z.txt`, { data: Buffer.from("") }] as [string, { data: Buffer }])
+  ]);
   const start = Date.now();
   readLoads(slow, () => undefined);
+  assert.equal(readWheel(wide).unread.length, 1e5);
+  assert.deepEqual(installsOnly(wide), ["a"]);
   assert.ok(Date.now() - start < 5000);
 });

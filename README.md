@@ -47,6 +47,8 @@ An MCP bundle brings its dependencies along. The `supply` layer reads them, and 
 
 The same holds for an npm package: what `bin`, `main` or `exports` start, and what the package's own code loads by a relative path. A program in `node_modules` is read. A minified file, one that is no source code, or a command that is not in the package costs the layer its score, because the scanner passes over it. Other minified files are only counted. A path that the code puts together while it runs is not followed.
 
+For a Python package it is the commands that pip puts on the path (`entry_points.txt` and the scripts in a wheel). Some packages hold no code at all and only install others: `fastmcp`, for example, is a list of dependencies, and its code is in `fastmcp-slim`. Such a package gets no score for code either, and the report names the packages to check instead. A package that has neither code nor dependencies, such as a set of skills, is not held up by this.
+
 The rules of the `code` layer are made for MCP servers, agents and AI apps. On ordinary libraries such as template engines they raise false alarms, so for a package this layer only runs when its name, keywords or dependencies say that it is one. Otherwise the report lists the layer as not tested. `--layers code,supply,config` runs it anyway.
 
 The last two layers test something that runs, so they need an adapter, with or without a target. How to write one is described in the README of [the ingestion bench](https://github.com/Gao2612/local-ai-ingestion-bench#benchmarking-your-own-parser---adapter) and of [the red-team harness](https://github.com/Gao2612/agent-injection-redteam#readme).
@@ -112,7 +114,7 @@ The two benchmarks have no severities of their own. The suite counts each failed
 ```jsonc
 {
   "tool": "ai-sec-suite",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "schemaVersion": 1,
   "target": "/path/to/project",
   "timestamp": "2026-01-01T00:00:00.000Z",

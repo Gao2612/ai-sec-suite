@@ -47,6 +47,8 @@ MCP 安装包自带依赖。`supply` 层会读这些依赖，`code` 层不读：
 
 npm 包也一样：看 `bin`、`main`、`exports` 启动什么，以及包自己的代码按相对路径加载什么。程序在 `node_modules` 里就读它；如果是压缩混淆过的文件（`.min.js`）、不是源代码，或者命令对应的文件不在包里，扫描器会直接略过，所以这一层不给分。其他 `.min.js` 文件只计数。运行时才拼出来的路径查不到。
 
+Python 包看的是 pip 会装上的命令（wheel 里的 `entry_points.txt` 和脚本）。有些包自己一行代码都没有，只负责安装别的包，比如 `fastmcp` 只是一份依赖清单，代码都在 `fastmcp-slim` 里。这种包的代码层也不给分，报告会写明该去查哪些包。既没有代码也没有依赖的包（比如一组 skills）不受影响。
+
 `code` 层的规则是为 MCP 服务器、Agent 和 AI 应用写的，用在模板引擎这类普通库上会误报。所以查包时，只有包名、关键词或依赖表明它是这类软件，才会跑这一层，否则报告里写成没测。用 `--layers code,supply,config` 可以强制跑。
 
 后两层测的是能跑起来的东西，所以要给一个适配器，有没有目标都行。适配器怎么写，见[文档摄取基准](https://github.com/Gao2612/local-ai-ingestion-bench/blob/main/README.zh-CN.md)和[抗注入红队](https://github.com/Gao2612/agent-injection-redteam/blob/main/README.zh-CN.md)的说明。
