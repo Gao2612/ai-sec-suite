@@ -2,7 +2,10 @@ import { overlapsOf, type Sighting } from "./overlaps.js";
 import { titles } from "./score.js";
 import { SEVERITIES, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
 
+/** Problems, not findings: one that comes back in twenty places must not push out the next. */
 const SHOWN_PER_LAYER = 5;
+/** Further places of one problem. */
+const SHOWN_PLACES = 3;
 /** Everything in a minified file is on one line. */
 const SHOWN_PER_LINE = 3;
 /** A hostile file can put a megabyte on one line. */
@@ -33,9 +36,9 @@ export function formatText(r: SuiteReport): string {
   const { under, moved } = together(r.layers);
   for (const layer of r.layers.filter((l) => l.findings.length > 0 || l.notes.length > 0)) {
     lines.push("", `${layer.title} (${layer.tool})`);
-    const own = layer.findings.filter((f) => !moved.has(f));
+    const problems = group(layer.findings.filter((f) => !moved.has(f)));
     let shown: string | undefined;
-    for (const f of own.slice(0, SHOWN_PER_LAYER)) {
+    for (const [f, ...again] of problems.slice(0, SHOWN_PER_LAYER)) {
       const others = under.get(f) ?? [];
       const snippet = [f, ...others.map((o) => o.finding)].find((o) => o.snippet !== undefined)?.snippet;
       // Two rules often object to one line, and then stand next to each other.
@@ -43,10 +46,13 @@ export function formatText(r: SuiteReport): string {
       lines.push(...findingLines(f, at === shown ? undefined : snippet));
       shown = at;
       for (const other of others) lines.push(...sameLine(other));
+      for (const other of again.slice(0, SHOWN_PLACES)) lines.push(againLine(other));
+      if (again.length > SHOWN_PLACES) lines.push(`      and at ${again.length - SHOWN_PLACES} more, all of them in the JSON report`);
     }
-    if (own.length > SHOWN_PER_LAYER) lines.push(`  and ${own.length - SHOWN_PER_LAYER} more, all of them in the JSON report`);
-    const elsewhere = layer.findings.filter((f) => moved.has(f));
-    if (elsewhere.length > 0) lines.push(`  ${elsewhere.length} listed under ${titles(r.layers.filter((l) => elsewhere.some((f) => moved.get(f) === l)))}, which reports the same ${elsewhere.length === 1 ? "line" : "lines"}`);
+    const rest = problems.slice(SHOWN_PER_LAYER).flat().length;
+    if (rest > 0) lines.push(`  and ${rest} more, all of them in the JSON report`);
+    const away = layer.findings.filter((f) => moved.has(f));
+    if (away.length > 0) lines.push(`  ${away.length} listed under ${titles(r.layers.filter((l) => away.some((f) => moved.get(f) === l)))}, which reports the same ${away.length === 1 ? "line" : "lines"}`);
     for (const note of layer.notes) lines.push(`  Note: ${note}`);
   }
   return lines.map((l) => printable(l)).join("\n");
@@ -66,8 +72,34 @@ function counts(by: Record<Severity, number>): string {
 }
 
 function findingLines(f: Finding, snippet: string | undefined): string[] {
-  const where = f.file === undefined ? "" : `  ${f.file}${f.line === undefined ? "" : `:${f.line}`}`;
+  const where = f.file === undefined ? "" : `  ${placeOf(f)}`;
   return [`  [${f.severity.toUpperCase()}] ${f.rule} ${f.title}${where}`, `      ${f.message}`, ...(snippet === undefined ? [] : [`      > ${snippet}`]), ...(f.alsoAt?.length ? [`      Also ${elsewhere(f)}`] : [])];
+}
+
+function againLine(f: Finding): string {
+  const copy = f.alsoAt?.length ? `, also ${elsewhere(f)}` : "";
+  return `      Again at ${placeOf(f)}${copy}${f.snippet === undefined ? "" : `  > ${f.snippet}`}`;
+}
+
+function placeOf({ file, line }: Finding): string {
+  return `${file}${line === undefined ? "" : `:${line}`}`;
+}
+
+/**
+ * Findings that say the same about different places, the first of each in the
+ * order they came in. Only the text report puts them together: everywhere else
+ * each one counts and stands for itself.
+ */
+function group(findings: Finding[]): Finding[][] {
+  const groups = new Map<unknown, Finding[]>();
+  for (const f of findings) {
+    // Without a file there is no place to tell them apart by.
+    const key = f.file === undefined ? f : JSON.stringify([f.severity, f.rule, f.title, f.message]);
+    const known = groups.get(key);
+    if (known === undefined) groups.set(key, [f]);
+    else known.push(f);
+  }
+  return [...groups.values()];
 }
 
 /** The other places of a finding, in a few words. */
@@ -85,7 +117,8 @@ function sameLine({ layer, finding: f }: Sighting): string[] {
  * nothing gets lost behind "and 20 more".
  */
 function together(layers: LayerReport[]): { under: Map<Finding, Sighting[]>; moved: Map<Finding, LayerReport> } {
-  const shown = new Set(layers.flatMap((l) => l.findings.slice(0, SHOWN_PER_LAYER)));
+  // The first of each problem. It keeps that place, since what moves away only makes the list shorter.
+  const shown = new Set(layers.flatMap((l) => group(l.findings).slice(0, SHOWN_PER_LAYER).map(([first]) => first)));
   const under = new Map<Finding, Sighting[]>();
   const moved = new Map<Finding, LayerReport>();
   for (const { sightings: [first, ...rest] } of overlapsOf(layers)) {
