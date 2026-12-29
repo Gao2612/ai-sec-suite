@@ -1,65 +1,65 @@
 {
-  "name": "ai-sec-suite",
-  "version": "0.1.2",
-  "description": "One command, one report: runs five defensive scanners over an AI project, an MCP server or a package, and says whether anything stands in the way of using it.",
-  "type": "module",
-  "bin": {
-    "ai-sec-suite": "./dist/cli.js"
-  },
-  "main": "./dist/index.js",
-  "types": "./dist/index.d.ts",
-  "files": [
-    "dist",
-    "samples",
-    "scripts/run-action.sh",
-    "action.yml",
-    "README.md",
-    "README.zh-CN.md",
-    "LICENSE",
-    "SECURITY.md"
-  ],
-  "scripts": {
-    "build": "tsc -p tsconfig.json",
-    "prepare": "npm run build",
-    "typecheck": "tsc --noEmit",
-    "test": "tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js",
-    "self-test": "npm run build && node dist/cli.js --self-test"
-  },
-  "keywords": [
-    "security",
-    "mcp",
-    "ai-security",
-    "defensive-security",
-    "supply-chain",
-    "prompt-injection",
-    "audit",
-    "ci"
-  ],
-  "author": "Gao2612",
-  "license": "MIT",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/Gao2612/ai-sec-suite.git"
-  },
-  "homepage": "https://github.com/Gao2612/ai-sec-suite#readme",
-  "bugs": {
-    "url": "https://github.com/Gao2612/ai-sec-suite/issues"
-  },
-  "publishConfig": {
-    "access": "public"
-  },
-  "engines": {
-    "node": ">=20.0.0"
-  },
-  "dependencies": {
-    "agent-injection-redteam": "github:Gao2612/agent-injection-redteam#a231714092057fff9107087e6d4edcfa401aa1a4",
-    "local-ai-ingestion-bench": "github:Gao2612/local-ai-ingestion-bench#173b8b0bbaf6066ee9e0822546b6fcc1390882ed",
-    "mcp-config-audit": "github:Gao2612/mcp-config-audit#01e0a2d9c751956fcf7b4310b71d596b48b3d030",
-    "mcp-desktop-guard": "github:Gao2612/mcp-desktop-guard#ec8f6eda0191290b0d5954872d392ef89128df70",
-    "mcp-supply-audit": "github:Gao2612/mcp-supply-audit#7cab471bb7b0462653bbebbf3950da3bf7a2aa9e"
-  },
-  "devDependencies": {
-    "@types/node": "^22.0.0",
-    "typescript": "^5.7.0"
-  }
+    "name":  "ai-sec-suite",
+    "version":  "0.2.0",
+    "description":  "One command, one report: runs five defensive scanners over an AI project, an MCP server or a package, and says whether anything stands in the way of using it.",
+    "type":  "module",
+    "bin":  {
+                "ai-sec-suite":  "./dist/cli.js"
+            },
+    "main":  "./dist/index.js",
+    "types":  "./dist/index.d.ts",
+    "files":  [
+                  "dist",
+                  "samples",
+                  "scripts/run-action.sh",
+                  "action.yml",
+                  "README.md",
+                  "README.zh-CN.md",
+                  "LICENSE",
+                  "SECURITY.md"
+              ],
+    "scripts":  {
+                    "build":  "tsc -p tsconfig.json",
+                    "prepare":  "npm run build",
+                    "typecheck":  "tsc --noEmit",
+                    "test":  "tsc -p tsconfig.test.json \u0026\u0026 node --test dist-test/tests/*.test.js",
+                    "self-test":  "npm run build \u0026\u0026 node dist/cli.js --self-test"
+                },
+    "keywords":  [
+                     "security",
+                     "mcp",
+                     "ai-security",
+                     "defensive-security",
+                     "supply-chain",
+                     "prompt-injection",
+                     "audit",
+                     "ci"
+                 ],
+    "author":  "Gao2612",
+    "license":  "MIT",
+    "repository":  {
+                       "type":  "git",
+                       "url":  "git+https://github.com/Gao2612/ai-sec-suite.git"
+                   },
+    "homepage":  "https://github.com/Gao2612/ai-sec-suite#readme",
+    "bugs":  {
+                 "url":  "https://github.com/Gao2612/ai-sec-suite/issues"
+             },
+    "publishConfig":  {
+                          "access":  "public"
+                      },
+    "engines":  {
+                    "node":  "\u003e=20.0.0"
+                },
+    "dependencies":  {
+                         "agent-injection-redteam":  "github:Gao2612/agent-injection-redteam#9914cbfdba7ef5171e07a19eb354643aded0b27f",
+                         "local-ai-ingestion-bench":  "github:Gao2612/local-ai-ingestion-bench#6ea73d41a37ed58b96898b06989a7a3c090813d5",
+                         "mcp-config-audit":  "github:Gao2612/mcp-config-audit#c7dcd9effb18bb06a79af89e62226b6588fba4cf",
+                         "mcp-desktop-guard":  "github:Gao2612/mcp-desktop-guard#1b218ba89d88d7d6b204b3b7c6f2f0186afd4233",
+                         "mcp-supply-audit":  "github:Gao2612/mcp-supply-audit#6cc4c20aab15be4fb53ea6fab2ee4e1f66ea5eb5"
+                     },
+    "devDependencies":  {
+                            "@types/node":  "^22.0.0",
+                            "typescript":  "^5.7.0"
+                        }
 }
