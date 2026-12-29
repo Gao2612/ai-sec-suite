@@ -61,6 +61,8 @@ The agent test includes 20 attacks that run over several turns. **Your agent ada
 
 The agent test asks about 115 questions, one after the other. When your agent needs more than about 7 seconds for each, raise `--timeout` above the default of 900 seconds.
 
+The three layers that only read files run at the same time when the computer has more than one processor. The two benchmarks come after them, one by one, so that nothing else slows down your pipeline or your agent while it is tested.
+
 ## The report
 
 ```text
@@ -191,7 +193,7 @@ steps:
 
 ## Keeping up with the tools
 
-Each tool is pinned to a commit in `package.json`. To move to a newer one, change the commit, run `npm install`, then `npm test` and `npm run self-test`.
+Each tool is pinned to a commit in `package.json`. To move to a newer one, change the commit, run `npm install`, then `npm test` and `npm run self-test`. Commit `package.json` and `package-lock.json` together: the GitHub Action installs with `npm ci`, which stops when the two do not match.
 
 To try versions that are not merged yet, point the suite at a folder with built checkouts: `--tools-dir ~/src` uses `~/src/mcp-desktop-guard` and so on.
 

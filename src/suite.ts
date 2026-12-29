@@ -1,4 +1,6 @@
+import os from "node:os";
 import path from "node:path";
+import { inTurn } from "./inTurn.js";
 import { LAYERS, type Layer } from "./layers.js";
 import { describeOverlaps } from "./overlaps.js";
 import { runTool } from "./runTool.js";
@@ -26,50 +28,55 @@ export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
   });
   if (plans.every(({ plan }) => "skip" in plan)) throw new UsageError("Nothing to run: give a target, --ingest-cmd or --agent-cmd");
 
-  // One at a time: the benchmarks start local servers and may drive a local model.
-  const layers: LayerReport[] = [];
   const limits = { toolsDir: options.toolsDir, timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS };
-  let unpacking: Promise<Unpacked> | undefined;
-  let unpacked: Unpacked | undefined;
-  try {
-    for (const { layer, plan } of plans) {
-      if ("skip" in plan) {
-        layers.push(describe(layer, "skipped", { reason: plan.skip }));
-        continue;
-      }
-      try {
-        let args = plan.args;
-        let runs: string[][] | undefined;
-        if (packed && layer.needsUnpacking) {
-          unpacked = await (unpacking ??= unpack(forTools.target as string, limits));
-          if (layer.id === "code" && !unpacked.aiSoftware && options.layers === undefined) {
-            layers.push(describe(layer, "skipped", { reason: "made for MCP servers and AI apps, and this package does not say it is one; --layers code reads it anyway" }));
-            continue;
-          }
-          const exclude = options.exclude?.map(unpacked.rename);
-          runs = unpacked.views.map(({ folder }) => {
-            const inFolder = layer.plan({ ...forTools, target: folder, exclude }, "folder");
-            return "args" in inFolder ? inFolder.args : [];
-          });
-        } else if (kind === "package" && layer.id === "supply" && unpacked !== undefined) {
-          // The very version that the other layers read, should a new one come out right now.
-          args = [unpacked.target, ...args.slice(1)];
+  const unpacking = packed && plans.some(({ layer, plan }) => layer.needsUnpacking && "args" in plan) ? unpack(forTools.target as string, limits) : undefined;
+  // Undefined when that failed. The layers that need the files say so.
+  const unpackedOrNot = unpacking?.catch(() => undefined);
+
+  /** Never throws: what goes wrong in one layer is the result of that layer. */
+  const runLayer = async ({ layer, plan }: (typeof plans)[number]): Promise<LayerReport> => {
+    if ("skip" in plan) return describe(layer, "skipped", { reason: plan.skip });
+    try {
+      let args = plan.args;
+      let runs: string[][] | undefined;
+      let unpacked: Unpacked | undefined;
+      if (unpacking !== undefined && layer.needsUnpacking) {
+        const files = (unpacked = await unpacking);
+        if (layer.id === "code" && !files.aiSoftware && options.layers === undefined) {
+          return describe(layer, "skipped", { reason: "made for MCP servers and AI apps, and this package does not say it is one; --layers code reads it anyway" });
         }
-        options.onLayer?.(layer.title, layer.tool);
-        const outcomes: ToolOutcome[] = [];
-        for (const run of runs ?? [args]) {
-          const report = await runTool(layer.tool, run, { ...limits, isolated: layer.readsTarget });
-          outcomes.push(layer.read(runs !== undefined && unpacked !== undefined ? unpacked.restore(report) : report));
-        }
-        const outcome = runs !== undefined && unpacked !== undefined ? unpacked.complete(layer.id, outcomes, options.exclude) : outcomes[0];
-        // The code of a published package is public. Any other can hold what no mask knows, and reports end up in build logs.
-        layers.push(describe(layer, outcome.status, kind === "package" || options.showCode === true ? outcome : withoutCode(outcome)));
-      } catch (err) {
-        layers.push(describe(layer, "error", { reason: err instanceof Error ? err.message : String(err) }));
+        const exclude = options.exclude?.map(files.rename);
+        runs = files.views.map(({ folder }) => {
+          const inFolder = layer.plan({ ...forTools, target: folder, exclude }, "folder");
+          return "args" in inFolder ? inFolder.args : [];
+        });
+      } else if (kind === "package" && layer.id === "supply") {
+        // The very version that the other layers read, should a new one come out right now.
+        args = [(await unpackedOrNot)?.target ?? args[0], ...args.slice(1)];
       }
+      options.onLayer?.(layer.title, layer.tool);
+      const outcomes: ToolOutcome[] = [];
+      for (const run of runs ?? [args]) {
+        const report = await runTool(layer.tool, run, { ...limits, isolated: layer.readsTarget });
+        outcomes.push(layer.read(unpacked?.restore(report) ?? report));
+      }
+      const outcome = unpacked?.complete(layer.id, outcomes, options.exclude) ?? outcomes[0];
+      // The code of a published package is public. Any other can hold what no mask knows, and reports end up in build logs.
+      return describe(layer, outcome.status, kind === "package" || options.showCode === true ? outcome : withoutCode(outcome));
+    } catch (err) {
+      return describe(layer, "error", { reason: err instanceof Error ? err.message : String(err) });
     }
+  };
+
+  const layers: LayerReport[] = [];
+  try {
+    const tasks = (reading: boolean) => plans.filter(({ layer }) => layer.readsTarget === reading).map((p) => () => runLayer(p));
+    // With one processor to share, each tool would only take longer and come closer to its time limit.
+    layers.push(...(await inTurn(tasks(true), os.availableParallelism() > 1 ? Infinity : 1)));
+    // One at a time: the benchmarks start local servers and may drive a local model.
+    layers.push(...(await inTurn(tasks(false), 1)));
   } finally {
-    unpacked?.remove();
+    (await unpackedOrNot)?.remove();
   }
 
   return {
