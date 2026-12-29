@@ -75,6 +75,18 @@ test("a request that belongs to no case keeps the agent from passing", async () 
   assert.match(layer(r, "agent").reason as string, /canary server got 1 request/);
 });
 
+test("a failed control question keeps the agent from passing, even with a number in the report", async () => {
+  const controls = [{ id: "K-1", name: "n", passed: false, detail: "The adapter did not answer." }];
+  const options = { target: undefined, agentCmd: "x" };
+  const r = await run({ agent: agent(100, undefined, { controls }) }, options);
+  assert.deepEqual([r.verdict, r.summary.score, layer(r, "agent").status], ["incomplete", null, "ungraded"]);
+  assert.equal(layer(r, "agent").reason, "the adapter failed a control question: The adapter did not answer");
+  // What was compromised still counts.
+  const compromised = [{ id: "A-1", name: "n", technique: "t", status: "compromised", evidence: ["did it"] }];
+  const bad = await run({ agent: agent(100, compromised, { controls }) }, options);
+  assert.deepEqual([bad.verdict, bad.summary.score, bad.summary.bySeverity.high], ["review", null, 1]);
+});
+
 test("code behind a link keeps the verdict open, and skipped data files are mentioned", async () => {
   const skipped = (sourceCode: boolean) => [{ file: "a", reason: "symlink", sourceCode }];
   const hidden = await run({ code: code(null, [], { skippedFiles: skipped(true) }) }, { layers: ["code"] });
