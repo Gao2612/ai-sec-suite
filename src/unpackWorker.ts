@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { BUNDLE, dependencyOf, installedFiles, object, readBundle, strings } from "./bundle.js";
-import { packageJson, readLoads, readPackage } from "./program.js";
+import { BUNDLE, dependencyOf, installedFiles, object, readBundle, strings, type Started } from "./bundle.js";
+import { installsOnly, packageJson, readLoads, readPackage, readWheel } from "./program.js";
 import { renamed } from "./unpack.js";
 
 /** What the worker tells the suite. */
@@ -16,6 +16,8 @@ export interface UnpackReport {
   isBundle: boolean;
   /** What it starts, but the source scanner cannot read. */
   programs: { file: string; reason: string }[];
+  /** The packages that it installs, when all of its code is in them. */
+  installsOnly: string[];
   /** Folders of dependencies that are read like the package itself, because that is where it starts. */
   started: string[];
   /** Files of dependencies, and minified ones. The source scanner passes over them. */
@@ -51,6 +53,7 @@ interface Loaded {
 }
 
 type Files = Loaded["trees"][number]["files"];
+const NOTHING: Started = { starts: [], unread: [] };
 
 async function main(loader: string, target: string, folder: string, mark: string, output: string): Promise<void> {
   const { loadTarget } = (await import(pathToFileURL(loader).href)) as { loadTarget(target: string): Promise<Loaded> };
@@ -66,8 +69,12 @@ async function main(loader: string, target: string, folder: string, mark: string
   const dependencies = new Set(installed.flatMap((list) => [...list.keys()].flatMap((f) => dependencyOf(f, list) ?? [])));
   const holds = (f: string) => [...dependencies].filter((d) => d.endsWith("/") && f.startsWith(d));
   // An .tgz is what npm installs. Other archives can hold a project that is yet to be built.
-  const packed = /^npm:|\.tgz$/i.test(target);
-  const programs = all.map((files, i) => [bundles[i] ?? readPackage(files, packed && !isBundle), readLoads(files, (f) => dependencyOf(f, installed[i]))]);
+  const packed = !isBundle && /^npm:|\.tgz$/i.test(target);
+  const isWheel = !isBundle && /\.whl$/i.test(tree.source);
+  const elsewhere = packed || isWheel || target.startsWith("pypi:") ? all.map(installsOnly) : [];
+  // Its commands are in the other packages too, and that is said already.
+  const nothing = elsewhere.length > 0 && elsewhere.every((names) => names.length > 0);
+  const programs = all.map((files, i) => [bundles[i] ?? (nothing ? NOTHING : isWheel ? readWheel(files) : readPackage(files, packed)), readLoads(files, (f) => dependencyOf(f, installed[i]))]);
   const started = new Set(programs.flatMap((found, i) => found.flatMap((p) => p.starts).flatMap((f) => dependencyOf(f, installed[i]) ?? holds(f))));
   const leftOut = (file: string, i: number) => {
     const dependency = dependencyOf(file, installed[i]);
@@ -83,6 +90,7 @@ async function main(loader: string, target: string, folder: string, mark: string
     ],
     isBundle,
     programs: programs.flat().flatMap((p) => p.unread),
+    installsOnly: nothing ? [...new Set(elsewhere.flat())] : [],
     started: [...started],
     views: [],
     bundled: [...tree.files.keys()].filter((f) => leftOut(f, 0) || /\.min\.[cm]?js$/i.test(f)).length,
