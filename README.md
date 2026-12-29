@@ -74,6 +74,16 @@ Total: 39/100 (F), held down from 80 by the findings below
   Agent prompt injection  not tested: needs your agent: --agent-cmd or --agent-adapter
 ```
 
+**Findings.** Below that, the report lists the worst findings of each layer. For a published package (`npm:<name>`, `pypi:<name>`) the `code` and `supply` layers show the line of code as well, so you can judge it without unpacking the package yourself:
+
+```text
+  [CRITICAL] MCP-005 Dynamic Code Evaluation in Tool or Plugin Handler  dist/stdio.cjs:2943
+      Dynamic JavaScript code evaluation (`eval` / `new Function`) detected.
+      > const makeValidate = new Function(`${names_1.default.self}`, `${names_1.default.scope}`, sourceCode);
+```
+
+**For a folder, an archive or any other file on your computer, the code stays out of every report format** unless you add `--show-code`. Such code may not be public, and reports end up in build logs. What looks like a password, a key or a token is replaced with `***` in both cases, but that goes by common names and shapes and cannot catch everything. Read a report made with `--show-code` before you pass it on.
+
 **Total.** The weighted average of the layers that gave a score. A critical finding, or a layer below 40, holds the total at 39 or less; a high finding, or a layer below 75, holds it at 74 or less. It is always rounded down. Four good layers cannot hide a bad one.
 
 **Verdict.** The first line that applies:
@@ -123,7 +133,7 @@ The two benchmarks have no severities of their own. The suite counts each failed
       "reason": "…",                // only when there is no score
       "bySeverity": { "critical": 1, "high": 2, "medium": 0, "low": 0 },
       "findings": [
-        { "severity": "critical", "rule": "MCP-001", "title": "…", "message": "…", "file": "src/a.ts", "line": 8 }
+        { "severity": "critical", "rule": "MCP-001", "title": "…", "message": "…", "file": "src/a.ts", "line": 8, "snippet": "…" }
         // "alsoAt": [{ "file": "…", "line": 6 }] when the same code stands elsewhere too, such as in a second module format
       ],
       "notes": []

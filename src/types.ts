@@ -24,6 +24,8 @@ export interface Finding {
   message: string;
   file?: string;
   line?: number;
+  /** The code in question, on one line, cut and without what looks like a credential. Only for a published package, or with `showCode`. */
+  snippet?: string;
   /** Where else the same code stands, such as in a second module format. It counts once. */
   alsoAt?: Place[];
 }
@@ -110,6 +112,8 @@ export interface SuiteOptions {
   timeoutMs?: number;
   /** Folder with local checkouts of the tools, used instead of the installed ones. */
   toolsDir?: string;
+  /** Show lines of code from a project or a file on this computer too. Without it, only those of published packages are shown. */
+  showCode?: boolean;
   onLayer?: (title: string, tool: string) => void;
 }
 

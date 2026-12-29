@@ -74,6 +74,16 @@ Total: 39/100 (F), held down from 80 by the findings below
   Agent prompt injection  not tested: needs your agent: --agent-cmd or --agent-adapter
 ```
 
+**发现的问题**：下面会列出每一层最严重的几条。查已发布的包（`npm:<包名>`、`pypi:<包名>`）时，`code` 和 `supply` 两层还会直接显示出问题的那行代码，不用自己解包去翻：
+
+```text
+  [CRITICAL] MCP-005 Dynamic Code Evaluation in Tool or Plugin Handler  dist/stdio.cjs:2943
+      Dynamic JavaScript code evaluation (`eval` / `new Function`) detected.
+      > const makeValidate = new Function(`${names_1.default.self}`, `${names_1.default.scope}`, sourceCode);
+```
+
+**查你电脑上的文件夹、压缩包或其他文件时，各种格式的报告默认都不含代码**，要加 `--show-code` 才显示。因为这些代码可能还没公开，而报告常常会进构建日志。两种情况下，像密码、密钥、令牌的内容都会换成 `***`，但判断靠的是常见的名字和格式，不可能全抓到。用了 `--show-code` 的报告，转给别人前请自己再看一遍。
+
 **总分**：有分数的各层加权平均。只要有一条严重（critical）问题，或某一层低于 40 分，总分最高 39；有一条高危（high）问题，或某一层低于 75 分，总分最高 74。小数一律舍去。四层好成绩盖不住一层坏成绩。
 
 **总判断**：从上往下，符合哪条算哪条。

@@ -34,6 +34,8 @@ Options:
   --single-turn               Leave out attacks over several turns, for an agent without conversations
   --layers <a,b>              Run only these layers
   --exclude <path>            Handed to the code, supply and config layers (repeatable)
+  --show-code                 Show the lines of code behind the findings for a folder or a file too,
+                              as for a published package. Known kinds of credentials are masked
   --format <text|json|sarif>  Report format (default: text)
   --output <file>             Write the report to a file and still print it as text
   --fail-under <score>        Exit with 1 when the total is lower, or when there is no total
@@ -57,6 +59,7 @@ function readArgs(argv: string[]) {
         "agent-adapter": { type: "string" },
         "single-turn": { type: "boolean" },
         layers: { type: "string" },
+        "show-code": { type: "boolean" },
         exclude: { type: "string", multiple: true },
         format: { type: "string", default: "text" },
         output: { type: "string" },
@@ -168,6 +171,7 @@ async function main(argv: string[]): Promise<number> {
     singleTurn: values["single-turn"],
     timeoutMs: timeout === undefined ? undefined : timeout * 1000,
     toolsDir: values["tools-dir"],
+    showCode: values["show-code"],
     onLayer: progress
   });
   const context: SarifContext = {

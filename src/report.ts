@@ -34,9 +34,15 @@ export function formatText(r: SuiteReport): string {
   for (const layer of r.layers.filter((l) => l.findings.length > 0 || l.notes.length > 0)) {
     lines.push("", `${layer.title} (${layer.tool})`);
     const own = layer.findings.filter((f) => !moved.has(f));
+    let shown: string | undefined;
     for (const f of own.slice(0, SHOWN_PER_LAYER)) {
-      lines.push(...findingLines(f));
-      for (const other of under.get(f) ?? []) lines.push(...sameLine(other));
+      const others = under.get(f) ?? [];
+      const snippet = [f, ...others.map((o) => o.finding)].find((o) => o.snippet !== undefined)?.snippet;
+      // Two rules often object to one line, and then stand next to each other.
+      const at = JSON.stringify([f.file, f.line, snippet]);
+      lines.push(...findingLines(f, at === shown ? undefined : snippet));
+      shown = at;
+      for (const other of others) lines.push(...sameLine(other));
     }
     if (own.length > SHOWN_PER_LAYER) lines.push(`  and ${own.length - SHOWN_PER_LAYER} more, all of them in the JSON report`);
     const elsewhere = layer.findings.filter((f) => moved.has(f));
@@ -59,9 +65,9 @@ function counts(by: Record<Severity, number>): string {
   return parts.length > 0 ? parts.join(", ") : "no findings";
 }
 
-function findingLines(f: Finding): string[] {
+function findingLines(f: Finding, snippet: string | undefined): string[] {
   const where = f.file === undefined ? "" : `  ${f.file}${f.line === undefined ? "" : `:${f.line}`}`;
-  return [`  [${f.severity.toUpperCase()}] ${f.rule} ${f.title}${where}`, `      ${f.message}`, ...(f.alsoAt?.length ? [`      Also ${elsewhere(f)}`] : [])];
+  return [`  [${f.severity.toUpperCase()}] ${f.rule} ${f.title}${where}`, `      ${f.message}`, ...(snippet === undefined ? [] : [`      > ${snippet}`]), ...(f.alsoAt?.length ? [`      Also ${elsewhere(f)}`] : [])];
 }
 
 /** The other places of a finding, in a few words. */

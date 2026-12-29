@@ -82,7 +82,7 @@ export function formatSarif(report: SuiteReport, context: SarifContext = { cwd: 
           ruleId: finding.rule,
           ruleIndex: rules.get(finding.rule)?.index,
           level: LEVEL[finding.severity],
-          message: { text: line(`${finding.title}${insideOf(report.target, layer, finding)}${alsoHere(finding)}: ${finding.message}`) },
+          message: { text: line(`${finding.title}${insideOf(report.target, layer, finding)}${alsoHere(finding)}: ${finding.message}${codeOf(report.target, layer, finding)}`) },
           locations: [{ physicalLocation: locate(report.target, layer, finding, context) }],
           properties: { severity: finding.severity, layer: layer.id }
         }))
@@ -106,7 +106,7 @@ function notifications(report: SuiteReport, found: number): object[] {
 
 /** GitHub drops a result without a location, so every finding gets the nearest file there is. */
 function locate(target: string | null, layer: LayerReport, finding: Finding, { cwd, adapters }: SarifContext): object {
-  const region = finding.line === undefined ? {} : { region: { startLine: finding.line } };
+  const region = finding.line === undefined ? {} : { region: { startLine: finding.line, ...(finding.snippet === undefined ? {} : { snippet: { text: line(finding.snippet) } }) } };
   const at = (uri: string, extra: object = {}) => ({ artifactLocation: { uri }, ...extra });
   if (layer.id === "ingestion" || layer.id === "agent" || target === null) return at(fileUri(adapters?.[layer.id] ?? layer.tool, cwd));
   const kind = kindOf(target);
@@ -136,6 +136,11 @@ function insideOf(target: string | null, layer: LayerReport, { file, line: at }:
   const kind = kindOf(target);
   const packed = kind === "folder" ? archiveOf(target, file) !== undefined : kind !== "package" && file !== path.basename(target);
   return packed ? ` in ${file}${at === undefined ? "" : `, line ${at}`}` : "";
+}
+
+/** The line of code, for a finding whose location cannot hold it. */
+function codeOf(target: string | null, layer: LayerReport, finding: Finding): string {
+  return finding.snippet === undefined || insideOf(target, layer, finding) === "" ? "" : ` Code: ${finding.snippet}`;
 }
 
 function fileUri(file: string, cwd: string): string {

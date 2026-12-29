@@ -62,7 +62,8 @@ export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
           outcomes.push(layer.read(runs !== undefined && unpacked !== undefined ? unpacked.restore(report) : report));
         }
         const outcome = runs !== undefined && unpacked !== undefined ? unpacked.complete(layer.id, outcomes, options.exclude) : outcomes[0];
-        layers.push(describe(layer, outcome.status, outcome));
+        // The code of a published package is public. Any other can hold what no mask knows, and reports end up in build logs.
+        layers.push(describe(layer, outcome.status, kind === "package" || options.showCode === true ? outcome : withoutCode(outcome)));
       } catch (err) {
         layers.push(describe(layer, "error", { reason: err instanceof Error ? err.message : String(err) }));
       }
@@ -81,6 +82,10 @@ export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
     layers,
     overlaps: describeOverlaps(layers)
   };
+}
+
+function withoutCode(outcome: ToolOutcome): ToolOutcome {
+  return { ...outcome, findings: outcome.findings.map(({ snippet: _, ...f }) => f) };
 }
 
 function describe(layer: Layer, status: LayerStatus, outcome: Partial<ToolOutcome>): LayerReport {
