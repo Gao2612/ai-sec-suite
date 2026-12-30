@@ -103,6 +103,26 @@ test("skipped build output is mentioned", async () => {
   assert.match(formatText(r), /Note: Build output was not read: dist/);
 });
 
+test("a second place of a code finding still meets the other layers there", async () => {
+  const alsoAt = [
+    { file: "b.js", line: 7 },
+    { file: "c.js", line: 9 },
+    { file: "d.js", line: 11 }
+  ];
+  const r = await run({
+    code: code(90, [finding("high", { alsoAt })]),
+    supply: supply(90, [finding("medium", { level: "medium", file: "b.js", line: 7 })]),
+    config: config(100)
+  });
+  assert.deepEqual(layer(r, "code").findings[0].alsoAt, alsoAt);
+  const text = formatText(r);
+  assert.match(text, /Also in b\.js:7, c\.js:9 and 1 more/);
+  assert.match(text, /Same line, package supply chain: \[MEDIUM\] SA-001 t/);
+  // A damaged second place is an error, not a place to drop quietly.
+  const damaged = await run({ code: code(100, [finding("low", { alsoAt: [{ file: "b.js", line: 1.5 }] })]) }, { layers: ["code"] });
+  assert.equal(layer(damaged, "code").status, "error");
+});
+
 test("there is no total when a tool withheld its score, and the reason is shown", async () => {
   const unread = { unreadLanguages: [{ language: "Rust", files: 2 }] };
   const r = await run({ code: code(null, [], unread), supply: supply(100), config: config(100) });
