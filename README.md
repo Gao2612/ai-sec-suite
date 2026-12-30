@@ -47,7 +47,7 @@ An MCP bundle brings its dependencies along. The `supply` layer reads them, and 
 
 The same holds for an npm package: what `bin`, `main` or `exports` start, and what the package's own code loads by a relative path. A program in `node_modules` is read. A minified file, one that is no source code, or a command that is not in the package costs the layer its score, because the scanner passes over it. Other minified files are only counted. A path that the code puts together while it runs is not followed.
 
-For a Python package it is the commands that pip puts on the path (`entry_points.txt` and the scripts in a wheel). Some packages hold no code at all and only install others: `fastmcp`, for example, is a list of dependencies, and its code is in `fastmcp-slim`. Such a package gets no score for code either, and the report names the packages to check instead. A package that has neither code nor dependencies, such as a set of skills, is not held up by this.
+For a Python package it is the commands that pip puts on the path (`entry_points.txt` and the scripts in a wheel). When there is no wheel, only a source archive (`.tar.gz`) that pip builds during the installation, they come from the list that setuptools leaves in it and from `pyproject.toml`. A build that gives a folder another name hides the start from this, and the layer then gives no score. Some packages hold no code at all and only install others: `fastmcp`, for example, is a list of dependencies, and its code is in `fastmcp-slim`. Such a package gets no score for code either, and the report names the packages to check instead. A package that has neither code nor dependencies, such as a set of skills, is not held up by this.
 
 The rules of the `code` layer are made for MCP servers, agents and AI apps. On ordinary libraries such as template engines they raise false alarms, so for a package this layer only runs when its name, keywords or dependencies say that it is one. Otherwise the report lists the layer as not tested. `--layers code,supply,config` runs it anyway.
 
@@ -114,7 +114,7 @@ The two benchmarks have no severities of their own. The suite counts each failed
 ```jsonc
 {
   "tool": "ai-sec-suite",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "schemaVersion": 1,
   "target": "/path/to/project",
   "timestamp": "2026-01-01T00:00:00.000Z",
@@ -215,7 +215,7 @@ Runs the whole chain on four sample sets, one for each verdict. See [`samples/`]
 - **`ok` is not proof.** It means that the layers that ran found nothing.
 - **Links out of the project are not followed.** Code behind one is not read, so there is no score for that layer.
 - **Dependencies are not followed.** Audit each one with `npm:<name>`.
-- **Bundled code in a package is hard to judge.** Findings of the `code` layer can come from a library that was bundled into `dist/`. From PyPI, `code` and `config` read the wheel only; `supply` also reads the source archive.
+- **Bundled code in a package is hard to judge.** Findings of the `code` layer can come from a library that was bundled into `dist/`. From PyPI, `code` and `config` read the wheel only, or the source archive when there is no wheel; `supply` always reads both.
 - **The same problem can count twice**, for example an open port that both `code` and `config` report.
 - `--exclude` is handed on as it is, and the tools read patterns differently. A plain path works in all three.
 
