@@ -55,8 +55,39 @@ test("only files that nothing else names are set aside", () => {
   for (const text of ["# see the tests\n", `url = "https://example.com/tidy/tests/a.py"\n`, "tests = 5\n", `"""Run the tests."""\n`]) assert.deepEqual(left({ "tidy/a.py": text, "tidy/tests/a.py": "" }), ["tidy/tests/a.py"], text);
   assert.deepEqual(left({ "README.md": "[a](./examples/a.js)", "package.json": `{"files":["examples/a.js"]}`, "examples/a.js": "" }, [], { test: "node examples/a.js" }), ["examples/a.js"]);
   assert.deepEqual(left({ "examples/a.js": "", "spec/b.js": "" }, ["examples/a.js"]), ["spec/b.js"]);
+  // In a shell script nothing needs quotes, and a program can do without an ending.
+  for (const [name, text] of [
+    ["run.sh", "node examples/x.js"],
+    ["run.sh", "cd examples && node x.js"],
+    ["run.sh", "python -m tidy.examples.x --fast"],
+    ["bin/run", "#!/bin/sh\nnode examples/x.js\n"],
+    ["bin/run", `#!/usr/bin/env python3\nfrom tidy.examples import x\n`],
+    ["run.cmd", "node examples\\x.js"],
+    ["a.js", `spawn("node examples/x.js --fast", { shell: true });`],
+    ["a.py", `importlib.import_module("tidy.examples.x")`],
+    ["a.py", `import_module(".examples", __package__)`],
+    ["a.py", `run([sys.executable, "-m", "tidy.examples.x"])`],
+    ["a.py", `os.system("python -m tidy.examples.x --fast")`],
+    ["a.py", "try: from tidy import examples\nexcept ImportError: pass"],
+    ["a.py", "from tidy import (  # all of it (for now)\n    other,\n    examples)"],
+    ["a.py", `"""Taken from the list (a"""\nfrom tidy import examples\n`],
+    ["a.py", "import os, \\\n    examples"]
+  ]) assert.deepEqual(left({ [name]: text, "examples/x.js": "" }), [], `${name}: ${text}`);
+  assert.deepEqual(left({ "a.js": `execSync("node lib/x.test.js --fast");`, "b.js": `execSync("node y.test.js --fast");`, "lib/x.test.js": "", "y.test.js": "" }), []);
+  assert.deepEqual(left({ "a.html": "<script src=examples/x.js></script>", "examples/x.js": "" }), []);
+  for (const name of ["two words.test.js", "\u00e9.test.js", `${"a".repeat(201)}.test.js`]) assert.deepEqual(left({ "a.js": `require("./${name}")`, [name]: "" }), [], name);
+  // Neither is a program.
+  assert.deepEqual(left({ LICENSE: "see examples/x.js", "a.js": "x.examples.push(1); // two examples", "examples/x.js": "" }), ["examples/x.js"]);
   // A name that every object has.
   assert.deepEqual(left({ "constructor.test.js": "", "a.js": "" }, [], "x"), ["constructor.test.js"]);
+});
+
+test("a file that is made to be slow is still looked through", () => {
+  const files = new Map(["from x import (\n", "from x import (a (\n", "/a", "import ", "x.", "#(", "://a/"].map((part, i) => [`${i}.py`, { data: Buffer.from(part.repeat(300_000)) }]));
+  files.set("tests/a.py", { data: Buffer.from("") });
+  const start = Date.now();
+  assert.deepEqual(asides(files, []), ["tests/a.py"]);
+  assert.ok(Date.now() - start < 5000, `${Date.now() - start} ms`);
 });
 
 test("no command is made of a name that a shell could take for more", () => {
