@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { asides } from "./aside.js";
 import { BUNDLE, dependencyOf, installedFiles, object, readBundle, strings, type Started } from "./bundle.js";
 import { installsOnly, packageJson, readLoads, readPackage, readSource, readWheel } from "./program.js";
 import { renamed } from "./unpack.js";
@@ -20,6 +21,8 @@ export interface UnpackReport {
   installsOnly: string[];
   /** Folders of dependencies that are read like the package itself, because that is where it starts. */
   started: string[];
+  /** Tests and examples that nothing else in it names. */
+  aside: string[];
   /** Files of dependencies, and minified ones. The source scanner passes over them. */
   bundled: number;
   /** The archive that was unpacked, and the ones that came with it. */
@@ -94,6 +97,8 @@ async function main(loader: string, target: string, folder: string, mark: string
     programs: programs.flat().flatMap((p) => p.unread),
     installsOnly: nothing ? [...new Set(elsewhere.flat())] : [],
     started: [...started],
+    // What the code loads is looked up there again: here it includes what an example loads.
+    aside: asides(tree.files, programs[0].slice(0, 2).flatMap((p) => p.starts), packageJson(tree.files).scripts),
     views: [],
     bundled: [...tree.files.keys()].filter((f) => leftOut(f, 0) || /\.min\.[cm]?js$/i.test(f)).length,
     source: path.basename(tree.source),

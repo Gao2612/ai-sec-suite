@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { asideNote } from "./aside.js";
 import { fileOf, makeFolder, removeFolder, runScript, type RunToolOptions } from "./runTool.js";
 import { mostSevereFirst } from "./score.js";
 import type { Finding, LayerId, ToolOutcome } from "./types.js";
@@ -110,7 +111,7 @@ export const CODE = /\.(?:[cm]?[jt]sx?|pyw?|go|sh|bash|zsh|fish|html?|vue|svelte
 const NAMELESS_CODE = /(?:^|\/)(?!(?:readme|licen[cs]e|notice|changelog|authors|contributors|copying|dockerfile)$)[^/.]+$/i;
 const CONFIGURATION = /\.(?:jsonc?|json5|ya?ml|toml|ini|conf|cfg|properties|plist|mdx?|mcpb|dxt)$|(?:^|\/)\.env(?:\.[^/]*)?$|dockerfile/i;
 
-function complete(layer: LayerId, outcome: ToolOutcome, { missing, isBundle, programs, installsOnly, bundled, source, others }: UnpackReport, exclude: string[]): ToolOutcome {
+function complete(layer: LayerId, outcome: ToolOutcome, { missing, isBundle, programs, installsOnly, aside, bundled, source, others }: UnpackReport, exclude: string[]): ToolOutcome {
   const left = exclude.map((e) => e.replace(/^\.\/|\/+$/g, "")).filter((e) => e !== "");
   const isLeft = ({ file }: { file: string }) => left.some((e) => file === e || file.startsWith(`${e}/`));
   const relevant = missing
@@ -121,6 +122,7 @@ function complete(layer: LayerId, outcome: ToolOutcome, { missing, isBundle, pro
   const built = outcome.findings.filter((f) => (f.severity === "critical" || f.severity === "high") && f.file?.split("/").some((part) => PASSED_OVER.test(part))).length;
   const notes = [
     ...outcome.notes,
+    ...(layer === "code" ? asideNote(outcome.findings, new Set(aside)) : []),
     ...(layer === "code" && built > 0 ? [`${built} of the high and critical findings are in built files, which can hold bundled libraries. Look whose code it is before you judge the package by them`] : []),
     ...(layer === "code" && bundled > 0 ? [`Bundled dependencies and minified files were not read by this layer (files: ${bundled})`] : []),
     ...(others.length > 0 ? [`Only ${source} was read by this layer, not ${others.join(", ")}`] : [])
