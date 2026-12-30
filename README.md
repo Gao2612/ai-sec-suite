@@ -105,6 +105,8 @@ There is no total when a tool failed or withheld its score, because part of the 
 
 When the only MCP configuration is an example in a README or another install guide, or an env file, the `config` layer has nothing to score and drops out of the total. What it finds there is still listed, and a high or critical finding still decides the verdict.
 
+Packages often bring their tests and examples along. Problems in there count like any other, because a file name proves nothing. For a package or an archive, a note says how many of the high and critical findings of the `code` layer are in tests or examples that no other code in it names, and gives the options to look at the rest alone. `@modelcontextprotocol/sdk`, for example, is `do-not-use` with 8 high findings, 6 of them in its examples, and `review` without those. A path that the code only puts together while it runs can be missed, so the note is a hint and no proof. The options leave out the `supply` layer on purpose: malware can hide in a test as well.
+
 Two layers can report the same line, for example a command injection that is also a sign of malware. The text report shows them together, the JSON report lists such lines in `overlaps`, and a SARIF message names the other rule. No finding is dropped and no score changes: each layer judges the line by its own question.
 
 The two benchmarks have no severities of their own. The suite counts each failed check and each compromised case as a high finding.
@@ -114,7 +116,7 @@ The two benchmarks have no severities of their own. The suite counts each failed
 ```jsonc
 {
   "tool": "ai-sec-suite",
-  "version": "0.2.3",
+  "version": "0.2.4",
   "schemaVersion": 1,
   "target": "/path/to/project",
   "timestamp": "2026-01-01T00:00:00.000Z",
