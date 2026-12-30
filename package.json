@@ -1,65 +1,65 @@
 {
-    "name":  "ai-sec-suite",
-    "version":  "0.2.5",
-    "description":  "One command, one report: runs five defensive scanners over an AI project, an MCP server or a package, and says whether anything stands in the way of using it.",
-    "type":  "module",
-    "bin":  {
-                "ai-sec-suite":  "./dist/cli.js"
-            },
-    "main":  "./dist/index.js",
-    "types":  "./dist/index.d.ts",
-    "files":  [
-                  "dist",
-                  "samples",
-                  "scripts/run-action.sh",
-                  "action.yml",
-                  "README.md",
-                  "README.zh-CN.md",
-                  "LICENSE",
-                  "SECURITY.md"
-              ],
-    "scripts":  {
-                    "build":  "tsc -p tsconfig.json",
-                    "prepare":  "npm run build",
-                    "typecheck":  "tsc --noEmit",
-                    "test":  "tsc -p tsconfig.test.json \u0026\u0026 node --test dist-test/tests/*.test.js",
-                    "self-test":  "npm run build \u0026\u0026 node dist/cli.js --self-test"
-                },
-    "keywords":  [
-                     "security",
-                     "mcp",
-                     "ai-security",
-                     "defensive-security",
-                     "supply-chain",
-                     "prompt-injection",
-                     "audit",
-                     "ci"
-                 ],
-    "author":  "Gao2612",
-    "license":  "MIT",
-    "repository":  {
-                       "type":  "git",
-                       "url":  "git+https://github.com/Gao2612/ai-sec-suite.git"
-                   },
-    "homepage":  "https://github.com/Gao2612/ai-sec-suite#readme",
-    "bugs":  {
-                 "url":  "https://github.com/Gao2612/ai-sec-suite/issues"
-             },
-    "publishConfig":  {
-                          "access":  "public"
-                      },
-    "engines":  {
-                    "node":  "\u003e=20.0.0"
-                },
-    "dependencies":  {
-                         "agent-injection-redteam":  "github:Gao2612/agent-injection-redteam#d7c9f74d3d8aea5ee763605c8fab9c205099b807",
-                         "local-ai-ingestion-bench":  "github:Gao2612/local-ai-ingestion-bench#c2669a8033af8f13123a89e1cc7c6f77bf6c1f1e",
-                         "mcp-config-audit":  "github:Gao2612/mcp-config-audit#9e5849d732fe41a738a4461d30c173efb699f328",
-                         "mcp-desktop-guard":  "github:Gao2612/mcp-desktop-guard#9cac7c0434fa59f3a9a0cb8bea006d5863fa204e",
-                         "mcp-supply-audit":  "github:Gao2612/mcp-supply-audit#=== mcp-supply-audit v0.1.8 ===  \u003e mcp-supply-audit@0.1.8 typecheck \u003e tsc --noEmit   \u003e mcp-supply-audit@0.1.8 build \u003e tsc -p tsconfig.json  TAP version 13 # Subtest: credentialKind recognises Continue, Windsurf, and Cursor MCP config stores ok 1 - credentialKind recognises Continue, Windsurf, and Cursor MCP config stores   ---   duration_ms: 8.3331   type: \u0027test\u0027   ... 1..1 # tests 1 # suites 0 # pass 1 # fail 0 # cancelled 0 # skipped 0 # todo 0 # duration_ms 809.4408 [main 4a095d4] feat(v0.1.8): recognise Continue, Windsurf, and Cursor MCP config credential stores  3 files changed, 12 insertions(+), 3 deletions(-)  create mode 100644 tests/v018Places.test.ts https://github.com/Gao2612/mcp-supply-audit/releases/tag/v0.1.8 4a095d4f5a56a9dd62524b59f742a9d1eaf7f574"
-                     },
-    "devDependencies":  {
-                            "@types/node":  "^22.0.0",
-                            "typescript":  "^5.7.0"
-                        }
+  "name": "ai-sec-suite",
+  "version": "0.2.5",
+  "description": "One command, one report: runs five defensive scanners over an AI project, an MCP server or a package, and says whether anything stands in the way of using it.",
+  "type": "module",
+  "bin": {
+    "ai-sec-suite": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "samples",
+    "scripts/run-action.sh",
+    "action.yml",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE",
+    "SECURITY.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepare": "npm run build",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js",
+    "self-test": "npm run build && node dist/cli.js --self-test"
+  },
+  "keywords": [
+    "security",
+    "mcp",
+    "ai-security",
+    "defensive-security",
+    "supply-chain",
+    "prompt-injection",
+    "audit",
+    "ci"
+  ],
+  "author": "Gao2612",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Gao2612/ai-sec-suite.git"
+  },
+  "homepage": "https://github.com/Gao2612/ai-sec-suite#readme",
+  "bugs": {
+    "url": "https://github.com/Gao2612/ai-sec-suite/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "agent-injection-redteam": "github:Gao2612/agent-injection-redteam#-",
+    "local-ai-ingestion-bench": "github:Gao2612/local-ai-ingestion-bench#c2669a8033af8f13123a89e1cc7c6f77bf6c1f1e",
+    "mcp-config-audit": "github:Gao2612/mcp-config-audit#9e5849d732fe41a738a4461d30c173efb699f328",
+    "mcp-desktop-guard": "github:Gao2612/mcp-desktop-guard#9cac7c0434fa59f3a9a0cb8bea006d5863fa204e",
+    "mcp-supply-audit": "github:Gao2612/mcp-supply-audit#=== mcp-supply-audit v0.1.8 ===  > mcp-supply-audit@0.1.8 typecheck > tsc --noEmit   > mcp-supply-audit@0.1.8 build > tsc -p tsconfig.json  TAP version 13 # Subtest: credentialKind recognises Continue, Windsurf, and Cursor MCP config stores ok 1 - credentialKind recognises Continue, Windsurf, and Cursor MCP config stores   ---   duration_ms: 8.3331   type: 'test'   ... 1..1 # tests 1 # suites 0 # pass 1 # fail 0 # cancelled 0 # skipped 0 # todo 0 # duration_ms 809.4408 [main 4a095d4] feat(v0.1.8): recognise Continue, Windsurf, and Cursor MCP config credential stores  3 files changed, 12 insertions(+), 3 deletions(-)  create mode 100644 tests/v018Places.test.ts https://github.com/Gao2612/mcp-supply-audit/releases/tag/v0.1.8 4a095d4f5a56a9dd62524b59f742a9d1eaf7f574"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
 }
