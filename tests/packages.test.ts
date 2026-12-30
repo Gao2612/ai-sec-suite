@@ -7,7 +7,7 @@ import { formatSarif } from "../src/sarif.js";
 import { installsOnly, readLoads, readPackage, readWheel } from "../src/program.js";
 import { runSuite } from "../src/suite.js";
 import { isAiSoftware } from "../src/unpackWorker.js";
-import { code, config, layer, loader, run, supply, temp, tgz, wheel, zip } from "./helpers.js";
+import { code, config, layer, loader, run, supply, temp, tgz, sdist, wheel, zip } from "./helpers.js";
 
 // Of its own, because other test files run at the same time and leave theirs in the shared one.
 process.env.TMPDIR = process.env.TEMP = temp();
@@ -280,6 +280,50 @@ test("an ordinary Python package keeps its score, and one without any code has n
   // A project that is yet to be built says what it needs, not what it is.
   const project = await runSuite({ target: zip([["package.json", `{"name":"tidy-mcp","dependencies":{"x":"1"}}`]]) });
   assert.notEqual(layer(project, "code").status, "ungraded");
+});
+
+test("a Python source package gets no score for code when a command of it starts something else", async () => {
+  const project = (text: string) => ({ "src/tidy/__init__.py": ADD, "pyproject.toml": text });
+  for (const [reason, files] of [
+    ["tidy.gone (not in the package)", project(`[project]\nname = "tidy-mcp"\n\n[project.scripts]\ntidy = "tidy.gone:main"\n`)],
+    ["tidy.gone (not in the package)", project(`[ project . "gui-scripts" ] # windows\r\n"tidy.app" = 'tidy.gone:main'\r\n`)],
+    ["tidy.gone (not in the package)", project(`[project]\nscripts = { good = "tidy:add", tidy = "tidy.gone:main" }\n`)],
+    ["tidy.gone (not in the package)", project(`[project]\nscripts.tidy = "tidy.gone:main"\n`)],
+    ["tidy.gone (not in the package)", project(`[tool.poetry.scripts]\ntidy = { reference = "tidy.gone:main", type = "console" }\n`)],
+    // No such name can be imported.
+    ["tidy-mcp (not in the package)", project(`[project.scripts]\ntidy = "tidy-mcp:app"\n`)],
+    // setuptools writes the list, wherever the project keeps it.
+    ["tidy.gone (not in the package)", { "tidy/__init__.py": ADD, "setup.py": "from setuptools import setup\nsetup()\n", "tidy_mcp.egg-info/entry_points.txt": "[console_scripts]\ntidy = tidy.gone:main\n" }],
+    ["src/tidy/cli.so (not a source file)", { ...project(`[project.scripts]\ntidy = "tidy.cli:main"\n`), "src/tidy/cli.so": "\x7fELF\0\0" }]
+  ] as [string, Record<string, string>][]) {
+    const r = await runSuite({ target: sdist(files), layers: ["code"] });
+    assert.deepEqual([r.verdict, r.summary.score], ["incomplete", null], JSON.stringify(files));
+    assert.equal(layer(r, "code").reason, `what the package starts was not read: ${reason}`);
+  }
+  const cython = await runSuite({ target: sdist({ "src/tidy/__init__.py": ADD, "src/tidy/cli.pyx": ADD, "src/tidy_mcp.egg-info/entry_points.txt": "[console_scripts]\ntidy = tidy.cli:main\n" }), layers: ["code"] });
+  assert.equal(layer(cython, "code").reason, "code was not read: Python (.pyw/.pyx) (files: 1)");
+  const elsewhere = await runSuite({ target: sdist({ "setup.py": "from setuptools import setup\nsetup()\n" }, "Requires-Dist: tidy-core") });
+  assert.equal(layer(elsewhere, "code").reason, "the package holds no code of its own, and what it installs was not read: tidy-core");
+});
+
+test("an ordinary Python source package keeps its score", async () => {
+  const scripts = `[project.scripts]\ntidy = "tidy.cli:main"\n`;
+  for (const files of [
+    { "src/tidy/cli.py": ADD, "pyproject.toml": scripts },
+    { "tidy/cli/__init__.py": ADD, "pyproject.toml": scripts },
+    { "python/packages/tidy/cli.py": ADD, "pyproject.toml": scripts },
+    { "tidy/__init__.py": ADD, "tidy_mcp.egg-info/entry_points.txt": "[console_scripts]\ntidy = tidy:add\n[tidy.plugins]\nother = elsewhere.plugin:Plugin\n" },
+    // Not a command: another table, a comment, a text of several lines.
+    { "tidy/__init__.py": ADD, "pyproject.toml": `[tool.hatch.envs.default.scripts]\ntest = "pytest.main:x"\n# [project.scripts]\n[project]\ndescription = """\n[project.scripts]\nx = "gone:x"\n"""\n[project.scripts]\n# y = "gone:y"\ntidy = "tidy:add" # z = "gone:z"\n` },
+    { "tidy/__init__.py": ADD, "pyproject.toml": "[project.scripts\n= \ntidy = 5\nx = \"\"\n" },
+    { "tidy/__init__.py": ADD }
+  ] as Record<string, string>[]) {
+    const r = await runSuite({ target: sdist(files, "Requires-Dist: rich"), layers: ["code"] });
+    assert.deepEqual([r.verdict, r.summary.score], ["ok", 100], `${JSON.stringify(files)} ${layer(r, "code").reason}`);
+  }
+  // A project that is yet to be built can be one of several, and what it starts is in another.
+  const folder = await runSuite({ target: zip([["pyproject.toml", `[project]\nname = "tidy-mcp"\ndependencies = ["mcp"]\n${scripts}`], ["a.py", ADD]]), layers: ["code"] });
+  assert.notEqual(layer(folder, "code").status, "ungraded");
 });
 
 test("a bundled dependency that the package itself starts is read, and no other", async () => {

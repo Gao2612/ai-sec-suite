@@ -100,6 +100,14 @@ export function wheel(files: Record<string, string>, metadata = "", entryPoints?
   return file;
 }
 
+/** The source archive of a Python package, which pip builds before it installs it. */
+export function sdist(files: Record<string, string>, metadata = ""): string {
+  const all = { ...files, "PKG-INFO": `Metadata-Version: 2.1\nName: tidy-mcp\nVersion: 1.0.0\n${metadata}\n` };
+  const file = path.join(temp(), "tidy_mcp-1.0.0.tar.gz");
+  fs.renameSync(tgz(Object.entries(all).map(([name, text]) => [`tidy_mcp-1.0.0/${name}`, text])), file);
+  return file;
+}
+
 /** Stand-in for the library of mcp-supply-audit: "downloads" a package that holds these files. `others` are further ways in which it unpacks. */
 export const loader = (files: Record<string, string>, extra: object = {}, others: Record<string, string>[] = []): string => `const known = {};
 const buffer = (text) => (known[text] ??= Buffer.from(text));

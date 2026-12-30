@@ -38,19 +38,73 @@ export function readWheel(files: Files): Started {
     // A compiled module says in its name which Python it is for.
     else placed.set(rest.replace(/(?:\.[^./]+)?\.(?:so|pyd)$/, ".so"), name);
   }
-  let commands = false;
-  for (const line of textOf(files, /^[^/]+\.dist-info\/entry_points\.txt$/).split(/\r?\n/)) {
-    const section = /^\s*\[([^\]]*)\]/.exec(line)?.[1];
-    if (section !== undefined) commands = /^(?:console|gui)_scripts$/i.test(section.trim());
-    const [name, target = ""] = line.split("=", 2);
-    const module = /^[\w.]+/.exec(target.trim())?.[0];
-    if (!commands || name.trim() === "" || /^\s*[#;]/.test(name) || module === undefined) continue;
+  for (const module of commands(textOf(files, /^[^/]+\.dist-info\/entry_points\.txt$/))) {
     const at = module.replaceAll(".", "/");
     const file = [`${at}.py`, `${at}/__init__.py`, `${at}.so`, `${at}/__init__.so`].map((f) => placed.get(f)).find((f) => f !== undefined);
     if (file !== undefined) found.see(file);
     else found.unread.set(module.slice(0, 200), "not in the package");
   }
   return found.result();
+}
+
+/**
+ * What a Python source package starts once pip has built it, by the list that
+ * setuptools leaves in it and by its pyproject.toml. The build moves files, so
+ * a module is looked for in every folder.
+ */
+export function readSource(files: Files): Started {
+  const found = new Finds(files);
+  const targets = [...textsOf(files, /\.egg-info\/entry_points\.txt$/).flatMap(commands), ...projectCommands(textOf(files, /^pyproject\.toml$/))];
+  if (targets.length === 0) return found.result();
+  const byEnd = new Map<string, string>();
+  for (const name of files.keys()) {
+    if (!/\.(?:pyx?|so|pyd)$/.test(name)) continue;
+    const parts = name.split("/");
+    for (let i = parts.length - 1; i >= 0 && i > parts.length - 20; i--) {
+      const end = parts.slice(i).join("/");
+      if (!byEnd.has(end)) byEnd.set(end, name);
+    }
+  }
+  for (const module of new Set(targets)) {
+    const at = module.replaceAll(".", "/");
+    const file = [`${at}.py`, `${at}/__init__.py`, `${at}.pyx`, `${at}.so`, `${at}.pyd`].map((f) => byEnd.get(f)).find((f) => f !== undefined);
+    if (file === undefined) found.unread.set(module.slice(0, 200), "not in the package");
+    // The scanner says of Cython itself that it did not read it.
+    else if (!file.endsWith(".pyx")) found.see(file);
+  }
+  return found.result();
+}
+
+/** The modules behind the commands in an entry_points.txt. */
+function commands(text: string): string[] {
+  let inside = false;
+  return text.split(/\r?\n/).flatMap((line) => {
+    const section = /^\s*\[([^\]]*)\]/.exec(line)?.[1];
+    if (section !== undefined) inside = /^(?:console|gui)_scripts$/i.test(section.trim());
+    const [name, target = ""] = line.split("=", 2);
+    return !inside || name.trim() === "" || /^\s*[#;]/.test(name) ? [] : moduleOf(target);
+  });
+}
+
+/** The same from a pyproject.toml. This reads the few ways in which commands are written there, and not all of TOML. */
+function projectCommands(text: string): string[] {
+  let table = "";
+  return text.replace(/("""|''')[^]*?\1/g, '""').split(/\r?\n/).flatMap((line) => {
+    const header = /^\s*\[([^[\]]+)\]/.exec(line)?.[1];
+    if (header !== undefined) table = `${header}.`;
+    const at = line.indexOf("=");
+    if (header !== undefined || at < 0 || /^\s*#/.test(line)) return [];
+    const [, command] = /^(?:project\.(?:gui-)?scripts|tool\.poetry\.scripts)(\..+)?$/.exec(`${table}${line.slice(0, at)}`.replace(/[\s"']/g, "")) ?? [undefined, null];
+    if (command === null) return [];
+    const value = line.slice(at + 1).trim();
+    const texts = value.startsWith("{") ? [...value.matchAll(/(?<![\w-])([\w-]+)["']?\s*=\s*["']([^"']*)["']/g)].filter(([, key]) => command === undefined || /^(?:reference|callable)$/.test(key)).map(([, , t]) => t) : [/^["']([^"']*)["']/.exec(value)?.[1] ?? ""];
+    return texts.flatMap(moduleOf);
+  });
+}
+
+/** `tidy.cli` in `tidy.cli:main [extra]`. A name that Python cannot import is given as it is. */
+function moduleOf(target: string): string[] {
+  return /^[\w.-]+/.exec(target.trim()) ?? [];
 }
 
 /** What a package installs, when it holds no code of its own. Then nothing was read, and its name says nothing about it. */
@@ -67,8 +121,11 @@ export function installsOnly(files: Files): string[] {
 }
 
 function textOf(files: Files, name: RegExp): string {
-  for (const [file, { data }] of files) if (name.test(file)) return data.toString("utf8");
-  return "";
+  return textsOf(files, name)[0] ?? "";
+}
+
+function textsOf(files: Files, name: RegExp): string[] {
+  return [...files].flatMap(([file, { data }]) => (name.test(file) ? [data.toString("utf8")] : []));
 }
 
 /**
