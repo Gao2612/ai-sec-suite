@@ -1,6 +1,6 @@
 {
   "name": "ai-sec-suite",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "One command, one report: runs five defensive scanners over an AI project, an MCP server or a package, and says whether anything stands in the way of using it.",
   "type": "module",
   "bin": {
@@ -11,6 +11,7 @@
   "files": [
     "dist",
     "samples",
+    "scripts/prepare.mjs",
     "scripts/run-action.sh",
     "action.yml",
     "README.md",
@@ -20,7 +21,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "prepare": "npm run build",
+    "prepare": "node scripts/prepare.mjs",
     "typecheck": "tsc --noEmit",
     "test": "tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js",
     "self-test": "npm run build && node dist/cli.js --self-test"
@@ -53,11 +54,18 @@
   },
   "dependencies": {
     "agent-injection-redteam": "github:Gao2612/agent-injection-redteam#6360fcdb38f1c78e20800dd7713dfe95c9f81aed",
-    "local-ai-ingestion-bench": "github:Gao2612/local-ai-ingestion-bench#821dffa71cf7d3ab38bcb6044cc1334af2218a77",
-    "mcp-config-audit": "github:Gao2612/mcp-config-audit#b763e2c8d20c5dd658a4c88ea66c8b0a466570e6",
-    "mcp-desktop-guard": "github:Gao2612/mcp-desktop-guard#267109860d6ebadf2debd1f76235be435ee18336",
-    "mcp-supply-audit": "github:Gao2612/mcp-supply-audit#22f6c4371738f39b94b583fe454e1af4648346af"
+    "local-ai-ingestion-bench": "github:Gao2612/local-ai-ingestion-bench#7aeeb1b031c709b4b0fab96253f6ddd3ba027cd4",
+    "mcp-config-audit": "github:Gao2612/mcp-config-audit#371958bc96cfd861818b4c8e23c44c2d0448dbd3",
+    "mcp-desktop-guard": "github:Gao2612/mcp-desktop-guard#8bea52d7e01a9a1ef6a2b7dab7d6442050126463",
+    "mcp-supply-audit": "github:Gao2612/mcp-supply-audit#e8d4012a24fd60dcc2ef2ee6b4cf7c535bbcf817"
   },
+  "bundleDependencies": [
+    "agent-injection-redteam",
+    "local-ai-ingestion-bench",
+    "mcp-config-audit",
+    "mcp-desktop-guard",
+    "mcp-supply-audit"
+  ],
   "devDependencies": {
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"

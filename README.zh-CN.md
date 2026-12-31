@@ -32,6 +32,16 @@ node dist/cli.js ~/.cursor/mcp.json
 node dist/cli.js . --exclude tests --format json --output report.json
 ```
 
+想在任何文件夹里都能用 `ai-sec-suite` 这个命令，可以直接从 GitHub 装。工具要在你的电脑上构建，大约半分钟：
+
+```bash
+npm install -g github:Gao2612/ai-sec-suite
+```
+
+更新时，先运行 `npm rm -g ai-sec-suite` 再装一次。不先移除的话，npm 9 和 10 会停在 `ENOTEMPTY`。
+
+npm 12 默认不从 Git 取任何包，用它时请加上 `--allow-git=root`。在克隆下来的文件夹里不用加，里面的 `.npmrc` 已经为这五个工具允许了。
+
 跑哪几层由目标决定：
 
 | 目标 | `code` | `supply` | `config` |

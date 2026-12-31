@@ -32,6 +32,16 @@ node dist/cli.js ~/.cursor/mcp.json
 node dist/cli.js . --exclude tests --format json --output report.json
 ```
 
+To have the command `ai-sec-suite` in every folder, install it from GitHub. That takes about half a minute, because the tools are built on your computer:
+
+```bash
+npm install -g github:Gao2612/ai-sec-suite
+```
+
+To update it, run `npm rm -g ai-sec-suite` first and then install it again. npm 9 and 10 stop with `ENOTEMPTY` otherwise.
+
+npm 12 takes nothing from Git unless you say so. There, add `--allow-git=root`. In the cloned folder you need not: its `.npmrc` allows it for the five tools.
+
 The target decides which layers run:
 
 | Target | `code` | `supply` | `config` |
@@ -118,7 +128,7 @@ The two benchmarks have no severities of their own. The suite counts each failed
 ```jsonc
 {
   "tool": "ai-sec-suite",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "schemaVersion": 1,
   "target": "/path/to/project",
   "timestamp": "2026-01-01T00:00:00.000Z",
