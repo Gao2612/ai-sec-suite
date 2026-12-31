@@ -87,7 +87,7 @@ function commands(text: string): string[] {
 }
 
 /** The same from a pyproject.toml. This reads the few ways in which commands are written there, and not all of TOML. */
-function projectCommands(text: string): string[] {
+export function projectCommands(text: string): string[] {
   let table = "";
   return text.replace(/("""|''')[^]*?\1/g, '""').split(/\r?\n/).flatMap((line) => {
     const header = /^\s*\[([^[\]]+)\]/.exec(line)?.[1];
