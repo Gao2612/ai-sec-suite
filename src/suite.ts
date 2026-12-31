@@ -1,9 +1,12 @@
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { asideNote, hasSevereAside } from "./aside.js";
+import type { FolderReport } from "./folderWorker.js";
 import { inTurn } from "./inTurn.js";
 import { LAYERS, type Layer } from "./layers.js";
 import { describeOverlaps } from "./overlaps.js";
-import { runTool } from "./runTool.js";
+import { runScript, runTool } from "./runTool.js";
 import { countBySeverity, gradeOf, mostSevereFirst, summarize } from "./score.js";
 import { kindOf } from "./target.js";
 import { unpack, type Unpacked } from "./unpack.js";
@@ -61,6 +64,7 @@ export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
         outcomes.push(layer.read(unpacked?.restore(report) ?? report));
       }
       const outcome = unpacked?.complete(layer.id, outcomes, options.exclude) ?? outcomes[0];
+      if (layer.id === "code" && kind === "folder" && hasSevereAside(outcome.findings)) outcome.notes.push(...(await projectNote(forTools.target as string, outcome, limits.timeoutMs)));
       // The code of a published package is public. Any other can hold what no mask knows, and reports end up in build logs.
       return describe(layer, outcome.status, kind === "package" || options.showCode === true ? outcome : withoutCode(outcome));
     } catch (err) {
@@ -89,6 +93,18 @@ export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
     layers,
     overlaps: describeOverlaps(layers)
   };
+}
+
+/** Which severe findings of a project are only in its tests and examples. In a process of its own, because the files can be made to be slow. */
+async function projectNote(folder: string, { findings }: ToolOutcome, timeoutMs: number): Promise<string[]> {
+  try {
+    const worker = path.join(path.dirname(fileURLToPath(import.meta.url)), "folderWorker.js");
+    const { unused, used } = (await runScript(worker, [folder], { timeoutMs: Math.min(timeoutMs, 60_000), isolated: true })) as FolderReport;
+    return asideNote(findings, new Set(unused), used);
+  } catch {
+    // The result stands without it.
+    return [];
+  }
 }
 
 function withoutCode(outcome: ToolOutcome): ToolOutcome {
