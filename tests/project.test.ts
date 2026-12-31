@@ -4,6 +4,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { asideNote } from "../src/aside.js";
 import { unusedIn } from "../src/folderWorker.js";
+import { formatJson, formatText } from "../src/report.js";
+import { formatSarif } from "../src/sarif.js";
 import { runSuite } from "../src/suite.js";
 import type { SuiteOptions } from "../src/types.js";
 import { layer, temp, write } from "./helpers.js";
@@ -221,4 +223,19 @@ test("files that are made to be slow do not hold up the note for long", () => {
   const start = Date.now();
   unusedIn(files);
   assert.ok(Date.now() - start < 20_000, `${Date.now() - start} ms`);
+});
+
+test("a key in the code is in no report, and a configuration too large to read leaves the answer open", async () => {
+  // Put together here, so that no scanner takes this file for one with a key in it.
+  const key = ["sk", "ant", "api03", "aB3dE5fG7hJ9kL2mN4pQ6rS8tU".repeat(4).slice(0, 93) + "AA"].join("-");
+  const dir = project({ "lib/a.mjs": `export const key = "${key}";\n`, "lib/a.cjs": `exports.key = "${key}";\nexports.all = ["${key}", "${key}"];\n` });
+  const { r } = await scan(dir, { showCode: true });
+  const found = layer(r, "code").findings;
+  assert.ok(found.length > 1 && found.every((f) => f.snippet !== undefined));
+  for (const text of [formatJson(r), formatText(r), formatSarif(r)]) assert.ok(!text.includes(key.slice(13, 20)) && !text.includes(key.slice(-7)));
+
+  const servers = (pad: string) => JSON.stringify({ mcpServers: { a: { command: "node", args: ["index.js"], env: { PAD: pad } } } });
+  assert.equal((await runSuite({ target: project({ ".mcp.json": servers("x") }) })).verdict, "ok");
+  const large = await runSuite({ target: project({ ".mcp.json": servers("x".repeat(2_200_000)) }) });
+  assert.deepEqual([large.verdict, large.summary.score, layer(large, "config").status], ["incomplete", null, "ungraded"]);
 });
