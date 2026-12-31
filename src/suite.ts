@@ -99,7 +99,7 @@ export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
 async function projectNote(folder: string, { findings }: ToolOutcome, timeoutMs: number): Promise<string[]> {
   try {
     const worker = path.join(path.dirname(fileURLToPath(import.meta.url)), "folderWorker.js");
-    const { unused, used } = (await runScript(worker, [folder], { timeoutMs: Math.min(timeoutMs, 60_000), isolated: true })) as FolderReport;
+    const { unused, used } = (await runScript(worker, [folder], { timeoutMs: Math.min(timeoutMs, 20_000), isolated: true })) as FolderReport;
     return asideNote(findings, new Set(unused), used);
   } catch {
     // The result stands without it.

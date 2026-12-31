@@ -53,7 +53,7 @@ test("there is no such note when the project uses the file, or cannot be looked 
 
 test("a path, an import or a command leads to a test", () => {
   const all = { "examples/x.js": "", "tidy/examples/x.py": "" };
-  for (const [name, text, uses = "examples/x.js"] of [
+  for (const [name, text, uses, manifest] of [
     ["a.js", `import "./examples/x.js";`],
     ["src/a.ts", `import { a } from "../examples/x";`],
     ["a.js", "import(`./examples/${name}.js`);"],
@@ -86,6 +86,49 @@ test("a path, an import or a command leads to a test", () => {
     ["package.json", `{"scripts":{"postinstall":"node examples/x"}}`],
     ["package.json", `{"scripts":{"start:prod":"node examples/x.js"}}`],
     ["package.json", `{"main":"examples/x.js",}`],
+    // One script starts another.
+    ["package.json", `{"scripts":{"start":"npm run go","go":"node examples/x.js"}}`],
+    ["package.json", `{"scripts":{"start":"run-p go:*","go:a":"node examples/x.js"}}`],
+    ["package.json", `{"scripts":{"start":"yarn go","go":"tsc","postgo":"node examples/x.js"}}`],
+    ["package.json", `{"scripts":{"start":"npm run test:server","test:server":"node examples/x.js"}}`],
+    ["package.json", `{"scripts":{"start":"npm run demo","demo":"node examples/x.js"}}`],
+    // The name of a test runner is only one word of the command.
+    ["package.json", `{"scripts":{"start":"node examples/x.js --jest"}}`],
+    ["package.json", `{"scripts":{"start":"NODE_ENV=test node --no-warnings examples/x.js --test"}}`],
+    ["Dockerfile", `CMD ["node", "examples/x.js", "--coverage"]`],
+    ["Dockerfile", `RUN pytest tests | tee log && node examples/x.js`],
+    ["Makefile", "tap:\n\t@node examples/x.js tap\n"],
+    ["a.js", `exec("node examples/x.js --jest");`],
+    ["a.js", `exec("node --mocha examples/x.js");`],
+    // Code can follow after a comment.
+    ["a.js", `/*\n * The server.\n */ require("./examples/x.js");`],
+    ["a.js", `const a = 2\n* require("./examples/x.js");`],
+    ["a.js", `class A {\n  *all() { yield require("./examples/x.js"); }\n}`],
+    ["a.js", `/* a */ /* b */ require("./examples/x.js"); // c`],
+    ["a.js", `const all = \`\n/*\`;\nrequire("./examples/x.js");`],
+    ["a.py", `SQL = """\nselect 1\n"""\nfrom tidy.examples import x\nHELP = """\nnone\n"""\n`, "tidy/examples/x.py"],
+    ["a.py", `run(\n"""python tidy/examples/x.py""", shell=True)`, "tidy/examples/x.py"],
+    [".codex/config.toml", `[mcp_servers.a]\ncommand="node"\nargs=["examples/x.js"]\n`],
+    [".codex/config.toml", `[mcp_servers.a]\ncommand = "node"\nargs = [\n  "x.js"\n]\ncwd = "examples"\n`],
+    ["config.yaml", `extensions:\n  a:\n    cmd: node\n    args:\n      - examples/x.js\n`],
+    ["tidy.service", "ExecStart=/usr/bin/node /opt/tidy/examples/x.js"],
+    // What is copied can be started under another name.
+    ["Dockerfile", `COPY examples /app\nCMD ["node", "/app/x.js"]`],
+    ["Dockerfile", `COPY --chown=node package.json ./examples/ /app/`],
+    ["Dockerfile", `COPY ["examples", "/app"]`],
+    ["Dockerfile", `COPY . /app\nWORKDIR /app/examples\nCMD ["node", "x.js"]`],
+    ["Dockerfile", `COPY . /app\nCMD ["node", "/app/examples/x.js"]`],
+    ["docker/Dockerfile", `CMD ["npm", "run", "go"]`, "", `{"scripts":{"go":"node examples/x.js"}}`],
+    ["Dockerfile", `CMD ["npm", "run", "test:server"]`, "", `{"scripts":{"test:server":"node examples/x.js"}}`],
+    ["run.sh", "npm run go", "", `{"scripts":{"go":"node examples/x.js"}}`],
+    ["a.js", `execSync("npm run go");`, "", `{"scripts":{"go":"node examples/x.js"}}`],
+    ["a.js", `spawn("npm", ["run", "go"]);`, "", `{"scripts":{"go":"node examples/x.js"}}`],
+    ["run.sh", "node \\\n  examples/x.js"],
+    ["run.sh", "cp -r examples /srv/app"],
+    [".mcp.json", `{"mcpServers":{"a":{"command":"node","args":["/home/me/tidy/examples/x.js"]}}}`],
+    ["setup.py", `setup(entry_points={"console_scripts": ["tidy = tidy.examples.x:main"]})`, "tidy/examples/x.py"],
+    ["setup.cfg", "[options.entry_points]\nconsole_scripts =\n    tidy = tidy.examples.x:main\n", "tidy/examples/x.py"],
+    ["run.sh", "uvicorn tidy.examples.x:app --port 80", "tidy/examples/x.py"],
     ["a.js", `stream.tap(() => require("./examples/x.js"));`],
     ["a.py", "from tidy.examples import x", "tidy/examples/x.py"],
     ["a.py", "from tidy.examples.x import main", "tidy/examples/x.py"],
@@ -99,18 +142,30 @@ test("a path, an import or a command leads to a test", () => {
     ["a.py", `open(Path(ROOT) / "tidy" / "examples" / name)`, "tidy/examples/x.py"],
     ["run.sh", "python -m tidy.examples.x --fast", "tidy/examples/x.py"],
     ["pyproject.toml", `[project.scripts]\ntidy = "tidy.examples.x:main"\n`, "tidy/examples/x.py"]
-  ]) assert.ok(!unused({ ...all, [name]: text }).includes(uses), `${name}: ${text}`);
+  ]) assert.ok(!unused({ ...all, ...(manifest === undefined ? {} : { "package.json": manifest }), [name]: text }).includes(uses || "examples/x.js"), `${name}: ${text}`);
 });
 
 test("what only mentions a test does not lead to it", () => {
   const all = { "tests/x.js": "", "tests/test_x.py": "" };
-  for (const [name, text] of [
+  for (const [name, text, manifest = "{}"] of [
     ["jest.config.js", `module.exports = { roots: ["<rootDir>/tests"] };`],
     ["playwright.config.ts", `import { a } from "./tests/x";`],
     [".github/workflows/ci.yml", "run: node tests/x.js"],
     ["README.md", "Run `node tests/x.js`."],
     ["package.json", `{"files":["tests/x.js"],"scripts":{"test":"node tests/x.js","test:one":"node tests/x.js","lint":"eslint tests"}}`],
     ["run.sh", "exec uv run pytest tests/ci \"$@\""],
+    ["package.json", `{"scripts":{"prepublishOnly":"npm test && npm run build","build":"tsc","test":"node tests/x.js"}}`],
+    ["package.json", `{"scripts":{"build":"pnpm --filter ./packages/* run make","examples":"node tests/x.js"}}`],
+    ["package.json", `{"scripts":{"build":"cross-env CI=1 npx --yes jest tests/x.js"}}`],
+    ["Dockerfile", "RUN npm test\nRUN uv run pytest tests/test_x.py\nRUN python -m pytest tests/test_x.py\n", `{"scripts":{"test":"node tests/x.js"}}`],
+    ["Dockerfile.test", "COPY tests /app"],
+    ["run.sh", "# node tests/x.js\nnode --test tests/x.js\nnode node_modules/jest/bin/jest.js tests/x.js\ngo test ./tests/x\n"],
+    ["Makefile", "check:\n\t@pytest tests/test_x.py\n"],
+    ["a.js", `exec("npx jest tests/x.js");`],
+    ["loq.toml", `[[rules]]\npath = "tests/test_x.py"\n`],
+    ["mkdocs.yml", "nav:\n  - tests/x.js\nscript: a\n"],
+    ["schema.json", `{"path":"a","anyOf":["tests"]}`],
+    ["a.js", `/*\n  node tests/x.js\n*/\n`],
     ["scripts/run-tests.mjs", `spawn("node", ["tests/x.js"]);`],
     ["pyproject.toml", `[tool.pytest.ini_options]\ntestpaths = ["tests"]\n`],
     ["a.js", "// See ./tests/x.js for more.\n"],
@@ -126,7 +181,7 @@ test("what only mentions a test does not lead to it", () => {
     ["a.py", "tests = 5\n"],
     ["node.js", `require("./x.js");`],
     ["LICENSE", "see tests/x.js"]
-  ]) assert.deepEqual(unused({ ...all, [name]: text }), ["tests/test_x.py", "tests/x.js"], `${name}: ${text}`);
+  ]) assert.deepEqual(unused({ ...all, "package.json": manifest, [name]: text }), ["tests/test_x.py", "tests/x.js"], `${name}: ${text}`);
 });
 
 test("only what is led to counts as used, and what that loads in turn", () => {
@@ -160,7 +215,7 @@ test("the options leave out no file that is used, and stay few", () => {
 
 test("files that are made to be slow do not hold up the note for long", () => {
   const files = mapOf({ "tests/a.py": "" });
-  ["from x import (\n", "/a", "a/", "import ", "tests", "\"tests\", ", "join(\"tests\" / ", "'''", "/*", "* ", "-m a.", "://a/", "\"\"\"\n", "= \"tests\"", "cd "].forEach((part, i) => {
+  ["from x import (\n", "/a", "a/", "import ", "tests", "\"tests\", ", "join(\"tests\" / ", "'''", "/*", "* ", "-m a.", "://a/", "\"\"\"\n", "= \"tests\"", "cd ", "path(\"tests\",", "npm run ", "\\\n", "COPY ", "command: "].forEach((part, i) => {
     for (const end of ["py", "js", "sh"]) files.set(`${i}.${end}`, { data: Buffer.from(part.repeat(200_000)) });
   });
   const start = Date.now();
