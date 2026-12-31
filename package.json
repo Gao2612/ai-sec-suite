@@ -11,6 +11,7 @@
   "files": [
     "dist",
     "samples",
+    "scripts/prepare.mjs",
     "scripts/run-action.sh",
     "action.yml",
     "README.md",
@@ -20,7 +21,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "prepare": "npm run build",
+    "prepare": "node scripts/prepare.mjs",
     "typecheck": "tsc --noEmit",
     "test": "tsc -p tsconfig.test.json && node --test dist-test/tests/*.test.js",
     "self-test": "npm run build && node dist/cli.js --self-test"
@@ -58,6 +59,13 @@
     "mcp-desktop-guard": "github:Gao2612/mcp-desktop-guard#267109860d6ebadf2debd1f76235be435ee18336",
     "mcp-supply-audit": "github:Gao2612/mcp-supply-audit#22f6c4371738f39b94b583fe454e1af4648346af"
   },
+  "bundleDependencies": [
+    "agent-injection-redteam",
+    "local-ai-ingestion-bench",
+    "mcp-config-audit",
+    "mcp-desktop-guard",
+    "mcp-supply-audit"
+  ],
   "devDependencies": {
     "@types/node": "^22.0.0",
     "typescript": "^5.7.0"
