@@ -99,7 +99,7 @@ Total: 39/100 (F), held down from 80 by the findings below
 
 A layer shows its five worst problems. One that comes back in many places takes a single entry, with the next three places under it (`Again at …`) and a count of the rest, so it cannot push the other problems out of sight. Only the text report is shortened: each place still counts, and the JSON report lists every one.
 
-**For a folder, an archive or any other file on your computer, the code stays out of every report format** unless you add `--show-code`. Such code may not be public, and reports end up in build logs. What looks like a password, a key or a token is replaced with `***` in both cases, but that goes by common names and shapes and cannot catch everything. Read a report made with `--show-code` before you pass it on.
+**For a folder, an archive or any other file on your computer, the code stays out of every report format** unless you add `--show-code`. Such code may not be public, and reports end up in build logs. What looks like a password, a key or a token is replaced with `***` in both cases, but that goes by common names and shapes and cannot catch everything. Read a report made with `--show-code` before you pass it on. Logins and tokens in web addresses are also taken out of what the tools say and of the list of dependencies, and the host stays.
 
 **Total.** The weighted average of the layers that gave a score. A critical finding, or a layer below 40, holds the total at 39 or less; a high finding, or a layer below 75, holds it at 74 or less. It is always rounded down. Four good layers cannot hide a bad one.
 
@@ -129,10 +129,11 @@ The two benchmarks have no severities of their own. The suite counts each failed
 ```jsonc
 {
   "tool": "ai-sec-suite",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "schemaVersion": 1,
   "target": "/path/to/project",
   "resolved": "npm:name@1.2.3",     // only for a published package: the version that was read
+  "dependencies": { "name": "^1.0.0" },  // what a package installs along with it; absent when that is not known
   "timestamp": "2026-01-01T00:00:00.000Z",
   "verdict": "do-not-use",          // ok, review, do-not-use, incomplete
   "verdictText": "Do not use this until …",
@@ -172,6 +173,7 @@ The two benchmarks have no severities of their own. The suite counts each failed
     "added": [],                    // findings as above, each with its "layer"
     "gone": [],
     "unchanged": 3,
+    "dependencies": { "added": { "name": "^1.0.0" }, "gone": {} },  // only when both sides say what they install
     "lost": [],                     // layers that failed, or have lost their result or score
     "notes": []
   }
@@ -195,6 +197,7 @@ It also takes an earlier JSON report of the suite, which is the only way to comp
 
 - **The same finding** is one where the same rule says the same about the same file and the same line of code. Its line number may change, and so may the names that a bundler makes up for files and variables. Code that moved to a file of the same name in another folder counts as before, unless it came out of the tests or examples. A line that was rewritten counts as new.
 - **A report on a folder or a file holds no code**, unless it was made with `--show-code`. Against such a report only the number of equal findings in each file counts, so one that is fixed while another of the same kind comes up in the same file goes unnoticed. Comparing with another folder does not have this gap.
+- **New dependencies** of a package are named, and so is one that now comes from a Git address, a link or a package of another name. Nobody has read their code: an update can look clean because everything that is wrong with it is in a package that it pulls in. That is how `event-stream` was attacked in 2018. They are no findings, so `--fail-on-new` does not stop at them. For a folder or an MCP bundle nothing is listed.
 - **A layer that has no result any more** is listed, and its findings are not taken for fixed. When a layer could not read everything, neither then nor now, a note says what was left out.
 
 ## As a gate

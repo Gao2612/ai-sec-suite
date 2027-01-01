@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { markOf } from "./aside.js";
+import { excerpt, withoutLogins } from "./excerpt.js";
 import { SEVERITIES, UsageError, type Change, type Comparison, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
 
 /** The layers that read the target. What the other two say depends on a program that answers differently each time. */
@@ -10,7 +11,9 @@ const ran = (l: LayerReport): boolean => l.status !== "skipped" && l.status !== 
 const nameOf = (file = "") => file.replace(/(?<=[-._])(?:(?=\w*\d|\w*[a-z][A-Z]|\w*[A-Z]{2})\w{8}|(?=[a-f]*\d)[\da-f]{6,64})(?=\.)/g, "*").replace(/(?<=-)\d+(?:\.\w+)+(?=\/)/g, "*");
 /** The short names in minified code are others in every build. */
 const plain = (text: string) => text.replace(/(?<![\w$*])(?:[\w$]{1,3}|\*{3})(?![\w$*])/g, "_");
-const codeOf = ({ snippet = "" }: Finding) => (snippet.startsWith("…") || snippet.length > 200 ? plain(snippet).slice(0, 100) : snippet);
+/** A piece of a long line can begin inside a login, and how much of it was masked there depends on the version of the tool. */
+const begin = (snippet: string) => snippet.replace(/^…[\w.@/:?=&%+~#-]*\*{3}[\w.@/:?=&%+~#*-]*/, "…");
+const codeOf = ({ snippet = "" }: Finding) => (snippet.startsWith("…") || snippet.length > 200 ? plain(begin(snippet)).slice(0, 100) : snippet);
 
 /**
  * What came up and what went away between two reports. A finding is the same
@@ -18,7 +21,13 @@ const codeOf = ({ snippet = "" }: Finding) => (snippet.startsWith("…") || snip
  * hold the code, about the same line of code. Its line number may change, and
  * its folder, as long as it does not come out of the tests or examples.
  */
-export function compareReports(before: SuiteReport, now: SuiteReport): Comparison {
+export function compareReports(earlier: SuiteReport, now: SuiteReport): Comparison {
+  // Older versions of the suite showed what a tool had to say with the logins in it.
+  const before: SuiteReport = {
+    ...earlier,
+    ...(earlier.dependencies === undefined ? {} : { dependencies: masked(earlier.dependencies) }),
+    layers: earlier.layers.map((l) => ({ ...l, findings: l.findings.map(maskedFinding) }))
+  };
   const c: Comparison = {
     target: before.resolved ?? before.target,
     timestamp: before.timestamp,
@@ -62,8 +71,21 @@ export function compareReports(before: SuiteReport, now: SuiteReport): Compariso
     c.gone.push(...gone.map(named));
     c.unchanged += layer.findings.length - added.length;
   }
+  if (before.dependencies !== undefined && now.dependencies !== undefined) {
+    c.dependencies = { added: without(now.dependencies, before.dependencies), gone: without(before.dependencies, now.dependencies) };
+  } else if (now.dependencies !== undefined) c.notes.push("The earlier report does not say what the package installs, so a new dependency would go unnoticed");
+  else if (before.dependencies !== undefined) c.notes.push("It is not known what the target installs now, so a new dependency would go unnoticed");
   for (const list of [c.added, c.gone]) list.sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
   return c;
+}
+
+/** A finding, and what a package installs, fit to be shown. */
+export const maskedFinding = (f: Finding): Finding => ({ ...f, title: withoutLogins(f.title), message: withoutLogins(f.message), ...(f.snippet === undefined ? {} : { snippet: excerpt(f.snippet) }) });
+export const masked = (dependencies: Record<string, string>) => Object.fromEntries(Object.entries(dependencies).map(([name, wanted]) => [name, withoutLogins(wanted)]));
+
+/** The dependencies that are not in the other list. One that comes from elsewhere than the registry has to be there just like that. */
+function without(list: Record<string, string>, other: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(list).filter(([name, wanted]) => !Object.hasOwn(other, name) || (/[:/@]/.test(wanted) && other[name] !== wanted)));
 }
 
 /** The reason of a layer that the user did not ask for. */
@@ -154,6 +176,7 @@ export function readReport(file: string): SuiteReport | undefined {
     f !== null && isText(f.rule, f.title, f.message, f.file ?? "", f.snippet ?? "") && SEVERITIES.includes(f.severity) && (f.line === undefined || typeof f.line === "number");
   const isLayer = (l: LayerReport | null) => l !== null && isText(l.id, l.status, l.toolVersion ?? "") && Array.isArray(l.findings) && l.findings.every(isFinding);
   const { score } = report.summary ?? {};
-  if (!isText(report.timestamp, report.verdict, report.target ?? "", report.resolved ?? "") || (score !== null && typeof score !== "number") || !Array.isArray(report.layers) || !report.layers.every(isLayer)) throw damaged("it is damaged");
+  const isList = (d: unknown) => d === undefined || (typeof d === "object" && d !== null && isText(...Object.values(d)));
+  if (!isText(report.timestamp, report.verdict, report.target ?? "", report.resolved ?? "") || (score !== null && typeof score !== "number") || !isList(report.dependencies) || !Array.isArray(report.layers) || !report.layers.every(isLayer)) throw damaged("it is damaged");
   return report as SuiteReport;
 }

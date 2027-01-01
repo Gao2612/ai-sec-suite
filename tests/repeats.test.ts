@@ -42,7 +42,7 @@ test("every further place shows its own line, its copy, and nothing secret or hi
   const found = [at(1, { snippet: "read(a)" }), at(2, { snippet: `read("${key}")`, alsoAt: [{ file: "esm/a.js", line: 7 }] }), at(3, { snippet: "read('\u001b[2J')", file: "b\u202e.js" })];
   const reports = { ...good, code: code(60, found) };
   const text = formatText(await run(reports, { showCode: true }));
-  assert.match(text, /> read\(a\)\n {6}Again at a\.js:2, also in esm\/a\.js:7 {2}> read\("sk-\*\*\*"\)\n {6}Again at b\\u\{202e\}\.js:3 {2}> read\('\\u\{1b\}\[2J'\)/);
+  assert.match(text, /> read\(a\)\n {6}Again at a\.js:2, also in esm\/a\.js:7 {2}> read\("\*\*\*"\)\n {6}Again at b\\u\{202e\}\.js:3 {2}> read\('\\u\{1b\}\[2J'\)/);
   assert.ok(!text.includes(key));
   assert.ok(!formatText(await run(reports)).includes("read("));
 });

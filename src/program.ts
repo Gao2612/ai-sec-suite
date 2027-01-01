@@ -113,11 +113,107 @@ export function installsOnly(files: Files): string[] {
   for (const name of files.keys()) if ((CODE.test(name) && name !== "setup.py" && !name.includes("node_modules/")) || /\.(?:so|pyd|dll|dylib|node|exe|wasm)$/i.test(name)) return [];
   const p = packageJson(files);
   const names = [...Object.keys(object(p.dependencies)), ...Object.keys(object(p.optionalDependencies))];
-  for (const line of textOf(files, /^(?:[^/]+\.dist-info\/METADATA|PKG-INFO)$/).split(/\r?\n\r?\n/, 1)[0].split(/\r?\n/)) {
-    // `openai>=1; extra == "ai"` is only an option.
-    if (/^Requires-Dist:/i.test(line) && !/\bextra\s*==/.test(line)) names.push(line.slice("Requires-Dist:".length).trim());
-  }
+  names.push(...requirementsIn(textOf(files, METADATA)));
   return [...new Set(names.flatMap((n) => /^(?:@[\w.~-]+\/)?\w[\w.~-]*/.exec(n)?.[0].slice(0, 200) ?? []))];
+}
+
+/**
+ * What gets installed along with a package, each with the version it asks for.
+ * Left out is what the package brings along, and what it only offers as an
+ * option. Undefined when a source archive leaves the answer to its build.
+ */
+export function dependenciesOf(files: Files): Record<string, string> | undefined {
+  const found = new Map<string, Set<string>>();
+  const p = packageJson(files);
+  const optional = object(p.peerDependenciesMeta);
+  const peers = Object.entries(object(p.peerDependencies)).filter(([name]) => object(optional[name]).optional !== true);
+  for (const [name, wanted] of [...peers, ...Object.entries(object(p.dependencies)), ...Object.entries(object(p.optionalDependencies))]) {
+    if (!files.has(`node_modules/${name}/package.json`)) found.set(name, new Set([String(wanted)]));
+  }
+  const add = (line: string) => {
+    const [, name, wanted] = /^([\w.-]+)\s*(.*)$/.exec(line) ?? [];
+    if (name === undefined) return;
+    const key = name.toLowerCase().replace(/[-_.]+/g, "-");
+    // The same one can be there again for another system or another Python.
+    found.set(key, (found.get(key) ?? new Set()).add(wanted));
+  };
+  const texts = textsOf(files, METADATA);
+  texts.flatMap(requirementsIn).forEach(add);
+  if (files.has("PKG-INFO") && !texts.some((text) => /^Requires-Dist:/im.test(headOf(text)))) {
+    const lists = textsOf(files, /(?:^|\/)[^/]+\.egg-info\/requires\.txt$/);
+    lists.flatMap(listed).forEach(add);
+    if (lists.length === 0 && texts.some((text) => /^Dynamic:\s*Requires-Dist\s*$/im.test(headOf(text)))) return undefined;
+  }
+  return Object.fromEntries([...found].map(([name, wanted]) => [name, [...wanted].join(" | ")]));
+}
+
+const METADATA = /^(?:[^/]+\.dist-info\/METADATA|PKG-INFO)$/;
+
+/** The fields in front of the description. One can go on in the next line. */
+const headOf = (metadata: string) => metadata.split(/\r?\n\r?\n/, 1)[0].replace(/\r?\n(?=[ \t])/g, "");
+
+/** What a Python package asks for, without what it only offers as an option. */
+export function requirementsIn(metadata: string): string[] {
+  return [...headOf(metadata).matchAll(/^Requires-Dist:(.*)$/gim)].map(([, line]) => line.trim()).filter((line) => !isOption(split(line)[1]));
+}
+
+/** The same from a requires.txt, where `[dev]` stands above an option and `[:python_version < "4"]` only above a condition. */
+function listed(text: string): string[] {
+  let [option, condition] = ["", ""];
+  return text.split(/\r?\n/).flatMap((raw) => {
+    const line = raw.trim();
+    const heading = /^\[([^:]*?)(?::(.*))?\]$/.exec(line);
+    if (heading !== null) [option, condition] = [heading[1].trim(), heading[2]?.trim() ?? ""];
+    if (heading !== null || option !== "" || line === "" || line.startsWith("#")) return [];
+    const [what, own] = split(line);
+    const both = own !== "" && condition !== "" ? `(${own}) and (${condition})` : own || condition;
+    return isOption(both) ? [] : [both === "" ? what : `${what}${what.includes("@") ? " " : ""}; ${both}`];
+  });
+}
+
+/** A requirement and its condition. In an address, a semicolon only ends it behind a space. */
+function split(line: string): [string, string] {
+  const at = /^[\w.-]+\s*(?:\[[^\]]*\]\s*)?@/.test(line) ? line.search(/\s;/) : line.indexOf(";");
+  return at < 0 ? [line, ""] : [line.slice(0, at).trim(), line.slice(at).replace(/^\s*;\s*/, "")];
+}
+
+/**
+ * Whether a condition can only be met by asking for an extra, as in
+ * `extra == "ai"`. Any other part of it may hold somewhere, and so may one
+ * that cannot be read.
+ */
+function isOption(condition: string): boolean {
+  const tokens = condition.match(/[()]|"[^"]*"|'[^']*'|[<>=!~]+|[^\s()"'<>=!~]+/g) ?? [];
+  let i = 0;
+  const all = (depth: number): boolean => {
+    let can = one(depth);
+    while (tokens[i] === "and") can = (i++, one(depth)) && can;
+    return can;
+  };
+  const any = (depth: number): boolean => {
+    let can = all(depth);
+    while (tokens[i] === "or") can = (i++, all(depth)) || can;
+    return can;
+  };
+  const one = (depth: number): boolean => {
+    if (depth > 50) throw new Error("nested too deeply");
+    if (tokens[i] === "(") {
+      i++;
+      const can = any(depth + 1);
+      if (tokens[i++] !== ")") throw new Error("not closed");
+      return can;
+    }
+    const start = i;
+    while (i < tokens.length && !/^(?:[()]|and|or)$/.test(tokens[i])) i++;
+    const [left, is, right, ...rest] = tokens.slice(start, i);
+    const asked = left === "extra" ? right : right === "extra" ? left : undefined;
+    return !(rest.length === 0 && is === "==" && asked !== undefined && /^(["']).+\1$/.test(asked));
+  };
+  try {
+    return condition !== "" && !any(0) && i === tokens.length;
+  } catch {
+    return false;
+  }
 }
 
 function textOf(files: Files, name: RegExp): string {

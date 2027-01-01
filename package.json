@@ -1,6 +1,6 @@
 {
   "name": "ai-sec-suite",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "description": "One command, one report: runs five defensive scanners over an AI project, an MCP server or a package, and says whether anything stands in the way of using it.",
   "type": "module",
   "bin": {
@@ -54,10 +54,10 @@
   },
   "dependencies": {
     "agent-injection-redteam": "github:Gao2612/agent-injection-redteam#6360fcdb38f1c78e20800dd7713dfe95c9f81aed",
-    "local-ai-ingestion-bench": "github:Gao2612/local-ai-ingestion-bench#b6ad6949d9a2746685e32e6c0cd1714e9764406b",
-    "mcp-config-audit": "github:Gao2612/mcp-config-audit#18c308f3d17ac790e2cbcbfacd6f26298ce4f859",
-    "mcp-desktop-guard": "github:Gao2612/mcp-desktop-guard#41ec9558ea436595932acbe09485818c45478ecb",
-    "mcp-supply-audit": "github:Gao2612/mcp-supply-audit#7f39442cc3a417575b4765edf5e8d4b863ea278b"
+    "local-ai-ingestion-bench": "github:Gao2612/local-ai-ingestion-bench#7f4d46ca01e7a13593072f608ba2c957482e239a",
+    "mcp-config-audit": "github:Gao2612/mcp-config-audit#b06f35448f9e296047962adc5fc09fac342bbc5b",
+    "mcp-desktop-guard": "github:Gao2612/mcp-desktop-guard#bc085ca996990239e9d86ec100c569829addb861",
+    "mcp-supply-audit": "github:Gao2612/mcp-supply-audit#bd12f716a96b33d401dc47a3f4cef96c83b0d15b"
   },
   "bundleDependencies": [
     "agent-injection-redteam",

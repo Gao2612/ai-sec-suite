@@ -2,8 +2,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { asideNote, hasSevereAside } from "./aside.js";
+import { withoutLogins } from "./excerpt.js";
 import type { FolderReport } from "./folderWorker.js";
-import { compareReports, LEFT_OUT } from "./compare.js";
+import { compareReports, LEFT_OUT, masked, maskedFinding } from "./compare.js";
 import { inTurn } from "./inTurn.js";
 import { LAYERS, type Layer } from "./layers.js";
 import { describeOverlaps } from "./overlaps.js";
@@ -29,9 +30,9 @@ export async function runSuite({ compare, ...options }: SuiteOptions): Promise<S
       timeoutMs: options.timeoutMs,
       toolsDir: options.toolsDir,
       onLayer: options.onLayer && ((title, tool) => options.onLayer?.(`${title} of ${compare}`, tool))
-    });
+    }, true);
   }
-  const report = await scan(options);
+  const report = await scan(options, earlier !== undefined);
   const comparison = earlier && compareReports(earlier, report);
   // The code of a published package is public. Any other can hold what no mask knows, and reports end up in build logs.
   const isPublic = (target: string | null) => options.showCode === true || (target !== null && /^(?:npm|pypi):./.test(target));
@@ -43,7 +44,7 @@ export async function runSuite({ compare, ...options }: SuiteOptions): Promise<S
 }
 
 /** One run of the layers. The findings hold the code that they are about. */
-async function scan(options: SuiteOptions): Promise<SuiteReport> {
+async function scan(options: SuiteOptions, comparing = false): Promise<SuiteReport> {
   const kind = options.target === undefined ? undefined : kindOf(options.target);
   // The full path, because the tools start in another folder. It also keeps a name like "-x" from reading as an option.
   const forTools = kind === undefined || kind === "package" ? options : { ...options, target: path.resolve(options.target as string) };
@@ -60,7 +61,8 @@ async function scan(options: SuiteOptions): Promise<SuiteReport> {
   if (plans.every(({ plan }) => "skip" in plan)) throw new UsageError("Nothing to run: give a target, --ingest-cmd or --agent-cmd");
 
   const limits = { toolsDir: options.toolsDir, timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS };
-  const unpacking = packed && plans.some(({ layer, plan }) => layer.needsUnpacking && "args" in plan) ? unpack(forTools.target as string, limits) : undefined;
+  // To compare, it also takes the list of what the package installs.
+  const unpacking = packed && (comparing || plans.some(({ layer, plan }) => layer.needsUnpacking && "args" in plan)) ? unpack(forTools.target as string, limits) : undefined;
   // Undefined when that failed. The layers that need the files say so.
   const unpackedOrNot = unpacking?.catch(() => undefined);
 
@@ -101,6 +103,7 @@ async function scan(options: SuiteOptions): Promise<SuiteReport> {
 
   const layers: LayerReport[] = [];
   let resolved: string | undefined;
+  let dependencies: Record<string, string> | undefined;
   try {
     const tasks = (reading: boolean) => plans.filter(({ layer }) => layer.readsTarget === reading).map((p) => () => runLayer(p));
     // With one processor to share, each tool would only take longer and come closer to its time limit.
@@ -110,6 +113,7 @@ async function scan(options: SuiteOptions): Promise<SuiteReport> {
   } finally {
     const unpacked = await unpackedOrNot;
     if (kind === "package") resolved = unpacked?.target;
+    dependencies = unpacked?.dependencies && masked(unpacked.dependencies);
     unpacked?.remove();
   }
 
@@ -119,6 +123,7 @@ async function scan(options: SuiteOptions): Promise<SuiteReport> {
     schemaVersion: 1,
     target: options.target ?? null,
     ...(resolved === undefined ? {} : { resolved }),
+    ...(dependencies === undefined ? {} : { dependencies }),
     timestamp: new Date().toISOString(),
     ...summarize(layers, Object.fromEntries(LAYERS.map((l) => [l.id, l.weight]))),
     layers,
@@ -140,7 +145,7 @@ async function projectNote(folder: string, { findings }: ToolOutcome, timeoutMs:
 
 function describe(layer: Layer, status: LayerStatus, outcome: Partial<ToolOutcome>): LayerReport {
   const score = outcome.score ?? null;
-  const findings = mostSevereFirst(outcome.findings ?? []);
+  const findings = mostSevereFirst((outcome.findings ?? []).map(maskedFinding));
   return {
     id: layer.id,
     title: layer.title,
@@ -150,9 +155,9 @@ function describe(layer: Layer, status: LayerStatus, outcome: Partial<ToolOutcom
     score,
     grade: gradeOf(score),
     weight: 0,
-    ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
+    ...(outcome.reason !== undefined ? { reason: withoutLogins(outcome.reason) } : {}),
     bySeverity: countBySeverity(findings),
     findings,
-    notes: outcome.notes ?? []
+    notes: (outcome.notes ?? []).map(withoutLogins)
   };
 }

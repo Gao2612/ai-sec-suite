@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import test from "node:test";
-import { excerpt } from "../src/excerpt.js";
+import { excerpt, withoutLogins } from "../src/excerpt.js";
 import { formatJson, formatText } from "../src/report.js";
 import { formatSarif } from "../src/sarif.js";
 import { runSuite } from "../src/suite.js";
@@ -139,6 +139,20 @@ test("code from this computer is only shown when asked for, and code of a publis
   assert.deepEqual([shows(), shows("--show-code")], [false, true]);
 });
 
+test("text made to be slow is masked in time", () => {
+  const parts = ["/", "\\", "@", ":", "?", "#", "&", "=", "-", "a", "{", "$", "https:", "https:/", "://a:", "a:b@", "git+", "github:", "?key", "?token=", "?a=Aa1", "${A}", "***", "eyJ", "eyJ-", "eyJaaaaaaaaaaa.", "sk-", "sk-a", "ghp_", "glpat-", "xoxb-", "Bearer ", "hooks.slack.com/", "hooks.slack.com/a/", "/webhooks/1/", "/bot12345:"];
+  for (const mask of [withoutLogins, excerpt]) {
+    for (const [start, part] of ["", "https://a:"].flatMap((s) => parts.map((p) => [s, p]))) {
+      const text = start + part.repeat(4e5 / part.length);
+      const from = Date.now();
+      mask(text);
+      assert.ok(Date.now() - from < 2000, `${mask.name} ${start} ${part}`);
+    }
+  }
+  // It still masks what comes behind.
+  assert.equal(withoutLogins(`https:${"/".repeat(4e5)}a:secret@x.example`), `https:${"/".repeat(4e5)}***@x.example`);
+});
+
 test("a report shows the line of code once, and never what hides in it", async () => {
   const hostile = 'exec("\u001b[2J\u202e" + `${a}`)\n::error::x';
   const twice = [finding("critical", { snippet: "execSync(cmd)" }), finding("high", { ruleId: "TAINT-001", snippet: "execSync(cmd)" }), finding("low", { line: 9, snippet: hostile }), finding("low", { line: 10, snippet: "" })];
@@ -146,7 +160,7 @@ test("a report shows the line of code once, and never what hides in it", async (
   const text = formatText(r);
   assert.equal(text.match(/^ {6}> execSync\(cmd\)$/gm)?.length, 1);
   assert.match(text, /^ {6}> exec\("\\u\{1b\}\[2J\\u\{202e\}" \+ `\$\{a\}`\) ::error::x$/m);
-  assert.match(text, /^ {6}> send\("sk-\*\*\*"\)$/m);
+  assert.match(text, /^ {6}> send\("\*\*\*"\)$/m);
   assert.deepEqual(layer(r, "code").findings.map((f) => f.snippet !== undefined), [true, true, true, false]);
   for (const out of [text, formatJson(r), formatSarif(r)]) assert.ok(!out.includes(KEY) && !/[\u001b\u202e]/.test(out));
 });
