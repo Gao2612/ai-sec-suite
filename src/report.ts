@@ -26,7 +26,7 @@ export function formatText(r: SuiteReport): string {
   const { score, grade, cappedFrom } = r.summary;
   const total = score === null ? "no total" : `${score}/100 (${grade})`;
   const lines = [
-    `ai-sec-suite v${r.version}${r.target === null ? "" : `: ${r.target}`}`,
+    `ai-sec-suite v${r.version}${r.target === null ? "" : `: ${r.resolved ?? r.target}`}`,
     "",
     r.verdictText,
     `Total: ${total}${cappedFrom === undefined ? "" : `, held down from ${cappedFrom} by the findings below`}`,

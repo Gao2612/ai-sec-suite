@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { formatText } from "../src/report.js";
 import { formatSarif } from "../src/sarif.js";
 import { installsOnly, readLoads, readPackage, readWheel } from "../src/program.js";
 import { runSuite } from "../src/suite.js";
@@ -17,6 +18,13 @@ const RUNS_ANYTHING = `const { execSync } = require("child_process");\nexports.h
 const tell = (report: object) => `const a = process.argv, fs = require("fs");
 const files = fs.existsSync(a[2]) ? fs.readdirSync(a[2], { recursive: true }).filter((f) => fs.statSync(a[2] + "/" + f).isFile()).sort() : [a[2]];
 fs.writeFileSync(a[a.indexOf("--output") + 1], ${JSON.stringify(JSON.stringify(report))}.replace("9.9.9", JSON.stringify([...files, ...a.slice(3, -4)]).slice(1, -1).replaceAll('"', "").replaceAll("\\\\", "/")));`;
+
+test("the report on a published package says which version was read", async () => {
+  const r = await run({ code: code(100), supply: supply(100), config: config(100) }, { target: "npm:some-mcp" });
+  assert.equal(r.resolved, "npm:some-mcp@1.2.3");
+  assert.match(formatText(r), /: npm:some-mcp@1\.2\.3\n/);
+  assert.equal((await run({ code: code(100), supply: supply(100), config: config(100) }, { target: tgz({ "package.json": "{}" }) })).resolved, undefined);
+});
 
 test("a packed MCP server gets all three layers, and code that only ships in dist/ is read", async () => {
   const target = tgz({

@@ -71,6 +71,8 @@ export interface SuiteReport {
   /** Goes up when a field is removed or changes its meaning. */
   schemaVersion: 1;
   target: string | null;
+  /** For a published package, the exact version that was read, as in `npm:name@1.2.3`. */
+  resolved?: string;
   timestamp: string;
   verdict: Verdict;
   /** The verdict in a sentence, with its reason. */

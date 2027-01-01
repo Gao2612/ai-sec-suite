@@ -73,6 +73,7 @@ export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
   };
 
   const layers: LayerReport[] = [];
+  let resolved: string | undefined;
   try {
     const tasks = (reading: boolean) => plans.filter(({ layer }) => layer.readsTarget === reading).map((p) => () => runLayer(p));
     // With one processor to share, each tool would only take longer and come closer to its time limit.
@@ -80,7 +81,9 @@ export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
     // One at a time: the benchmarks start local servers and may drive a local model.
     layers.push(...(await inTurn(tasks(false), 1)));
   } finally {
-    (await unpackedOrNot)?.remove();
+    const unpacked = await unpackedOrNot;
+    if (kind === "package") resolved = unpacked?.target;
+    unpacked?.remove();
   }
 
   return {
@@ -88,6 +91,7 @@ export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
     version: VERSION,
     schemaVersion: 1,
     target: options.target ?? null,
+    ...(resolved === undefined ? {} : { resolved }),
     timestamp: new Date().toISOString(),
     ...summarize(layers, Object.fromEntries(LAYERS.map((l) => [l.id, l.weight]))),
     layers,

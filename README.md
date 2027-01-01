@@ -131,6 +131,7 @@ The two benchmarks have no severities of their own. The suite counts each failed
   "version": "0.2.8",
   "schemaVersion": 1,
   "target": "/path/to/project",
+  "resolved": "npm:name@1.2.3",     // only for a published package: the version that was read
   "timestamp": "2026-01-01T00:00:00.000Z",
   "verdict": "do-not-use",          // ok, review, do-not-use, incomplete
   "verdictText": "Do not use this until …",
