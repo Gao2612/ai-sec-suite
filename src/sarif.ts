@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { overlapsOf } from "./overlaps.js";
-import { elsewhere, printable, safeJson, summaryOf } from "./report.js";
+import { elsewhere, newDependencies, printable, safeJson, summaryOf } from "./report.js";
 import { titles } from "./score.js";
 import { kindOf } from "./target.js";
 import { SEVERITIES, type Finding, type LayerId, type LayerReport, type Severity, type SuiteReport } from "./types.js";
@@ -104,7 +104,7 @@ function notifications(report: SuiteReport, found: number): object[] {
     return [{ level, message: { text: line(`${l.title} ${what}: ${l.reason}`) } }, ...limits];
   });
   const c = report.comparison;
-  notes.unshift({ level: "note", message: { text: line(report.verdictText) } }, ...(c === undefined ? [] : [summaryOf(c), ...c.notes].map((text) => ({ level: "note", message: { text: line(text) } }))));
+  notes.unshift({ level: "note", message: { text: line(report.verdictText) } }, ...(c === undefined ? [] : [summaryOf(c), ...newDependencies(c), ...c.notes].map((text) => ({ level: "note", message: { text: line(text) } }))));
   if (found > MAX_RESULTS) notes.push({ level: "warning", message: { text: `Only the ${MAX_RESULTS} most severe of ${found} findings are listed` } });
   return notes;
 }

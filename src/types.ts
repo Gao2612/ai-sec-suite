@@ -73,6 +73,8 @@ export interface SuiteReport {
   target: string | null;
   /** For a published package, the exact version that was read, as in `npm:name@1.2.3`. */
   resolved?: string;
+  /** What a package installs along with it, and with which version. Nobody read the code of these. */
+  dependencies?: Record<string, string>;
   timestamp: string;
   verdict: Verdict;
   /** The verdict in a sentence, with its reason. */
@@ -103,6 +105,8 @@ export interface Comparison {
   gone: Change[];
   /** How many findings are in both. */
   unchanged: number;
+  /** What the package installs now and did not then, or the other way round. Only when both reports say what it installs. */
+  dependencies?: { added: Record<string, string>; gone: Record<string, string> };
   /** Layers that failed, or that had a result or a score then and have none now. Something new could hide there. */
   lost: LayerId[];
   notes: string[];

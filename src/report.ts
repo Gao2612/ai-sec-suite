@@ -6,6 +6,7 @@ import { SEVERITIES, type Change, type Comparison, type Finding, type LayerRepor
 const SHOWN_PER_LAYER = 5;
 /** New ones are what someone compares for. */
 const SHOWN_NEW = 10;
+const SHOWN_DEPENDENCY = 100;
 /** Further places of one problem. */
 const SHOWN_PLACES = 3;
 /** Everything in a minified file is on one line. */
@@ -65,8 +66,20 @@ export function summaryOf(c: Comparison): string {
   return `Compared with ${c.target ?? "the earlier report"}, read on ${c.timestamp.slice(0, 10)} (${c.verdict}, ${c.score === null ? "no total" : `${c.score}/100`}): ${c.added.length} new, ${c.gone.length} gone, ${c.unchanged} as before`;
 }
 
+/** What the package installs now, and did not then: a line for each, and what to do about it. */
+export function newDependencies({ dependencies, target }: Comparison): string[] {
+  const added = Object.entries(dependencies?.added ?? {});
+  if (added.length === 0) return [];
+  const from = /^pypi:|\.whl$|\.tar\.gz$/.test(target ?? "") ? "pypi" : "npm";
+  return [
+    ...added.slice(0, SHOWN_NEW).map(([name, wanted]) => `New dependency ${printable(`${name} ${wanted}`.trim(), SHOWN_DEPENDENCY)}`),
+    ...(added.length > SHOWN_NEW ? [`and ${added.length - SHOWN_NEW} more new dependencies, all of them in the JSON report`] : []),
+    `The code of ${added.length === 1 ? "this dependency" : "these dependencies"} was not read. To check one: ai-sec-suite ${from}:<name>`
+  ];
+}
+
 function comparisonLines(c: Comparison): string[] {
-  const lines = ["", summaryOf(c)];
+  const lines = ["", summaryOf(c), ...newDependencies(c).map((line) => `  ${line}`)];
   const list = (label: string, changes: Change[], most: number) => {
     const problems = group(changes) as Change[][];
     for (const [f, ...again] of problems.slice(0, most)) {

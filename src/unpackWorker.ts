@@ -3,7 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { asides } from "./aside.js";
 import { BUNDLE, dependencyOf, installedFiles, object, readBundle, strings, type Started } from "./bundle.js";
-import { installsOnly, packageJson, readLoads, readPackage, readSource, readWheel } from "./program.js";
+import { dependenciesOf, installsOnly, packageJson, readLoads, readPackage, readSource, readWheel } from "./program.js";
 import { renamed } from "./unpack.js";
 
 /** What the worker tells the suite. */
@@ -19,6 +19,8 @@ export interface UnpackReport {
   programs: { file: string; reason: string }[];
   /** The packages that it installs, when all of its code is in them. */
   installsOnly: string[];
+  /** What gets installed along with it, and with which version. Undefined for a bundle, which has it inside. */
+  dependencies?: Record<string, string>;
   /** Folders of dependencies that are read like the package itself, because that is where it starts. */
   started: string[];
   /** Tests and examples that nothing else in it names. */
@@ -96,6 +98,7 @@ async function main(loader: string, target: string, folder: string, mark: string
     isBundle,
     programs: programs.flat().flatMap((p) => p.unread),
     installsOnly: nothing ? [...new Set(elsewhere.flat())] : [],
+    ...(isBundle ? {} : { dependencies: inAnyView(all.map(dependenciesOf)) }),
     started: [...started],
     // What the code loads is looked up there again: here it includes what an example loads.
     aside: asides(tree.files, programs[0].slice(0, 2).flatMap((p) => p.starts), packageJson(tree.files).scripts),
@@ -131,6 +134,16 @@ async function main(loader: string, target: string, folder: string, mark: string
     report.views.push(view);
   }
   fs.writeFileSync(output, JSON.stringify(report));
+}
+
+/** Another way to unpack the archive can bring another list. */
+function inAnyView(lists: (Record<string, string> | undefined)[]): Record<string, string> | undefined {
+  const wanted = new Map<string, Set<string>>();
+  for (const list of lists) {
+    if (list === undefined) return undefined;
+    for (const [name, version] of Object.entries(list)) wanted.set(name, (wanted.get(name) ?? new Set()).add(version));
+  }
+  return Object.fromEntries([...wanted].map(([name, versions]) => [name, [...versions].join(" or ")]));
 }
 
 /** Views share most of their files, so a content that is on the disk already is only linked. */

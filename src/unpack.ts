@@ -22,6 +22,7 @@ export interface Unpacked {
   target: string;
   /** Says of itself that it is an MCP server, an agent or an AI app. */
   aiSoftware: boolean;
+  dependencies?: Record<string, string>;
   /** The name a path of the package has in the folders. */
   rename(file: string): string;
   /** Gives the files in a tool's report their real names back. */
@@ -48,6 +49,7 @@ export async function unpack(target: string, options: Omit<RunToolOptions, "isol
       views: report.views,
       target: report.target,
       aiSoftware: report.aiSoftware,
+      dependencies: report.dependencies,
       rename: (file) => renamed(file, mark, report.started),
       restore: (r) => JSON.parse(report.views.reduce((text, view) => text.replaceAll(`${view.folder}${path.sep}`, ""), JSON.stringify(r)).replaceAll(mark, "")) as unknown,
       complete: (layer, outcomes, exclude = []) => complete(layer, combine(outcomes, report.views), report, exclude),

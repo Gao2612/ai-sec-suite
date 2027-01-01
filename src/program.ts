@@ -120,6 +120,36 @@ export function installsOnly(files: Files): string[] {
   return [...new Set(names.flatMap((n) => /^(?:@[\w.~-]+\/)?\w[\w.~-]*/.exec(n)?.[0].slice(0, 200) ?? []))];
 }
 
+/**
+ * What gets installed along with a package, each with the version it asks for.
+ * Left out is what the package brings along, and what it only offers as an
+ * option. Undefined when a source archive leaves the answer to its build.
+ */
+export function dependenciesOf(files: Files): Record<string, string> | undefined {
+  const found = new Map<string, string>();
+  const p = packageJson(files);
+  const optional = object(p.peerDependenciesMeta);
+  const peers = Object.entries(object(p.peerDependencies)).filter(([name]) => object(optional[name]).optional !== true);
+  for (const [name, wanted] of [...peers, ...Object.entries(object(p.dependencies)), ...Object.entries(object(p.optionalDependencies))]) {
+    if (!files.has(`node_modules/${name}/package.json`)) found.set(name, String(wanted));
+  }
+  const add = (line: string) => {
+    const [, name, wanted] = /^([\w.-]+)\s*(.*)$/.exec(line.trim()) ?? [];
+    // `openai>=1; extra == "ai"` is only an option.
+    if (name !== undefined && !/\bextra\s*==/.test(wanted)) found.set(name.toLowerCase().replace(/[-_.]+/g, "-"), wanted);
+  };
+  const heads = textsOf(files, /^(?:[^/]+\.dist-info\/METADATA|PKG-INFO)$/).map((text) => text.split(/\r?\n\r?\n/, 1)[0]);
+  const lines = heads.flatMap((head) => [...head.matchAll(/^Requires-Dist:(.*)$/gim)].map(([, line]) => line));
+  lines.forEach(add);
+  if (lines.length === 0 && files.has("PKG-INFO")) {
+    // The options follow under headings of their own.
+    const lists = textsOf(files, /(?:^|\/)[^/]+\.egg-info\/requires\.txt$/);
+    for (const list of lists) list.split(/^\[/m, 1)[0].split("\n").forEach(add);
+    if (lists.length === 0 && heads.some((head) => /^Dynamic:\s*Requires-Dist\s*$/im.test(head))) return undefined;
+  }
+  return Object.fromEntries(found);
+}
+
 function textOf(files: Files, name: RegExp): string {
   return textsOf(files, name)[0] ?? "";
 }

@@ -8,7 +8,7 @@ import { formatJson, formatText } from "../src/report.js";
 import { formatSarif } from "../src/sarif.js";
 import { runSuite } from "../src/suite.js";
 import type { Comparison, SuiteReport } from "../src/types.js";
-import { agent, cli, code, config, fakeTools, finding, run, supply, temp, write } from "./helpers.js";
+import { agent, cli, code, config, fakeTools, finding, run, sdist, supply, temp, tgz, wheel, write } from "./helpers.js";
 
 /** A finding of the source code layer. The tool hands over the code, and the suite shows it only for published packages. */
 const at = (file: string, line: number, snippet?: string, extra: object = {}) => finding("high", { file, line, ...(snippet === undefined ? {} : { snippet }), ...extra });
@@ -254,4 +254,72 @@ test("thousands of findings are compared in seconds", async () => {
   const c = compareReports(before, now);
   assert.deepEqual([places(c.added), c.gone.length], [["z.js:1"], 0]);
   assert.ok(Date.now() - start < 8000, `${Date.now() - start} ms`);
+});
+
+const packaged = (dependencies: Record<string, string>, extra: object = {}, files: Record<string, string> = {}) => tgz({ "package.json": JSON.stringify({ name: "a", version: "1.0.0", dependencies, ...extra }), "index.js": "exports.add = (a, b) => a + b;\n", ...files });
+/** The five tools find nothing in any of these. */
+const installs = (target: string) => runSuite({ target, layers: ["code"] });
+
+test("a package that installs something new is named, although no layer has read it", async () => {
+  const [before, now] = [await installs(packaged({ through: "~2.3.1" })), await installs(packaged({ through: "^2.3.8", "flat-stream": "^0.1.1" }))];
+  const c = compareReports(before, now);
+  assert.deepEqual([c.added.length, c.dependencies], [0, { added: { "flat-stream": "^0.1.1" }, gone: {} }]);
+  const text = formatText({ ...now, comparison: c });
+  assert.match(text, /0 new, 0 gone, 0 as before\n {2}New dependency flat-stream \^0\.1\.1\n {2}The code of this dependency was not read\. To check one: ai-sec-suite npm:<name>$/);
+  assert.match(formatSarif({ ...now, comparison: c }), /New dependency flat-stream/);
+  // Another version of the same one is not new, and nothing is said when nothing came up.
+  const back = compareReports(now, before);
+  assert.deepEqual(back.dependencies, { added: {}, gone: { "flat-stream": "^0.1.1" } });
+  assert.ok(!formatText({ ...before, comparison: back }).includes("dependenc"));
+  // Also when only the layer runs that needs no unpacked files.
+  const [old, recent] = [packaged({}), packaged({ "flat-stream": "^0.1.1" })];
+  assert.deepEqual((await runSuite({ target: recent, compare: old, layers: ["supply"] })).comparison?.dependencies?.added, { "flat-stream": "^0.1.1" });
+  // An earlier report may not know.
+  const { dependencies: _, ...older } = before;
+  const unknown = compareReports(older, now);
+  assert.equal(unknown.dependencies, undefined);
+  assert.match(unknown.notes.join(), /The earlier report does not say what the package installs/);
+});
+
+test("a dependency that comes from another place is new", async () => {
+  const list = async (wanted: string) => installs(packaged({ through: wanted }));
+  const fromRegistry = await list("^2.3.8");
+  for (const wanted of ["github:someone/through", "npm:another@1.0.0", "https://example.com/through.tgz", "someone/through"]) {
+    const moved = await list(wanted);
+    assert.deepEqual(compareReports(fromRegistry, moved).dependencies?.added, { through: wanted }, wanted);
+    assert.deepEqual(compareReports(moved, moved).dependencies?.added, {}, wanted);
+  }
+});
+
+test("only what gets installed along with a package counts", async () => {
+  const { dependencies } = await installs(
+    packaged(
+      { inside: "1.0.0", both: "1.0.0" },
+      { optionalDependencies: { both: "2.0.0", native: "3.0.0" }, peerDependencies: { react: ">=18", vue: ">=3" }, peerDependenciesMeta: { vue: { optional: true } }, devDependencies: { jest: "1.0.0" } },
+      { "node_modules/inside/package.json": `{"name":"inside","version":"1.0.0"}` }
+    )
+  );
+  assert.deepEqual(dependencies, { react: ">=18", both: "2.0.0", native: "3.0.0" });
+
+  const needs = "Requires-Dist: Typing_Extensions>=4\nRequires-Dist: tool @ https://example.com/tool.whl\nRequires-Dist: pytest; extra == 'dev'\nRequires-Dist: tomli>=2; python_version < '3.11'";
+  const python = { "typing-extensions": ">=4", tool: "@ https://example.com/tool.whl", tomli: ">=2; python_version < '3.11'" };
+  assert.deepEqual((await installs(wheel({ "tidy_mcp/__init__.py": "" }, needs))).dependencies, python);
+  assert.deepEqual((await installs(sdist({ "tidy_mcp/__init__.py": "" }, needs))).dependencies, python);
+  assert.deepEqual((await installs(sdist({ "a.py": "", "a.egg-info/requires.txt": "requests>=2\n\n[dev]\npytest\n" }))).dependencies, { requests: ">=2" });
+  // Its build decides.
+  assert.equal((await installs(sdist({ "a.py": "" }, "Dynamic: Requires-Dist"))).dependencies, undefined);
+  assert.equal((await scan([])).dependencies, undefined);
+});
+
+test("no name or version of a dependency gets out of its line", async () => {
+  const bad = Object.fromEntries([["__proto__", "1.0.0"], ["a\u001b[2J\n::error::x", "^1\u202e"], ["long", "9".repeat(100_000)], ...Array.from({ length: 30 }, (_, i) => [`d${i}`, "1"])]);
+  const now = await installs(tgz({ "package.json": `{"name":"a","version":"1.0.0","dependencies":${JSON.stringify(bad)}}`, "index.js": "" }));
+  const c = compareReports(await installs(packaged({})), readReport(save(now)) as SuiteReport);
+  assert.equal(Object.keys(c.dependencies?.added ?? {}).length, 33);
+  const text = formatText({ ...now, comparison: c });
+  assert.match(text, /\n {2}and 23 more new dependencies, all of them in the JSON report\n/);
+  assert.ok(!/[\u0000-\u0009\u000b-\u001f\u202e]|^::/m.test(text) && text.length < 4000);
+  const file = save(now);
+  fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/"d0": "1"/, '"d0": 1'));
+  assert.throws(() => readReport(file), /damaged/);
 });

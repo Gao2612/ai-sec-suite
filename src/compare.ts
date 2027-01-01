@@ -62,8 +62,16 @@ export function compareReports(before: SuiteReport, now: SuiteReport): Compariso
     c.gone.push(...gone.map(named));
     c.unchanged += layer.findings.length - added.length;
   }
+  if (before.dependencies !== undefined && now.dependencies !== undefined) {
+    c.dependencies = { added: without(now.dependencies, before.dependencies), gone: without(before.dependencies, now.dependencies) };
+  } else if (now.dependencies !== undefined) c.notes.push("The earlier report does not say what the package installs, so a new dependency would go unnoticed");
   for (const list of [c.added, c.gone]) list.sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
   return c;
+}
+
+/** The dependencies that are not in the other list. One that comes from elsewhere than the registry has to be there just like that. */
+function without(list: Record<string, string>, other: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(list).filter(([name, wanted]) => !Object.hasOwn(other, name) || (/[:/@]/.test(wanted) && other[name] !== wanted)));
 }
 
 /** The reason of a layer that the user did not ask for. */
@@ -154,6 +162,7 @@ export function readReport(file: string): SuiteReport | undefined {
     f !== null && isText(f.rule, f.title, f.message, f.file ?? "", f.snippet ?? "") && SEVERITIES.includes(f.severity) && (f.line === undefined || typeof f.line === "number");
   const isLayer = (l: LayerReport | null) => l !== null && isText(l.id, l.status, l.toolVersion ?? "") && Array.isArray(l.findings) && l.findings.every(isFinding);
   const { score } = report.summary ?? {};
-  if (!isText(report.timestamp, report.verdict, report.target ?? "", report.resolved ?? "") || (score !== null && typeof score !== "number") || !Array.isArray(report.layers) || !report.layers.every(isLayer)) throw damaged("it is damaged");
+  const isList = (d: unknown) => d === undefined || (typeof d === "object" && d !== null && isText(...Object.values(d)));
+  if (!isText(report.timestamp, report.verdict, report.target ?? "", report.resolved ?? "") || (score !== null && typeof score !== "number") || !isList(report.dependencies) || !Array.isArray(report.layers) || !report.layers.every(isLayer)) throw damaged("it is damaged");
   return report as SuiteReport;
 }
