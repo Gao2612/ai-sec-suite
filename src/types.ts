@@ -103,7 +103,7 @@ export interface Comparison {
   gone: Change[];
   /** How many findings are in both. */
   unchanged: number;
-  /** Layers that had a result or a score then and have none now. Something new could hide there. */
+  /** Layers that failed, or that had a result or a score then and have none now. Something new could hide there. */
   lost: LayerId[];
   notes: string[];
 }

@@ -172,7 +172,7 @@ The two benchmarks have no severities of their own. The suite counts each failed
     "added": [],                    // findings as above, each with its "layer"
     "gone": [],
     "unchanged": 3,
-    "lost": [],                     // layers that had a result or a score then and have none now
+    "lost": [],                     // layers that failed, or have lost their result or score
     "notes": []
   }
 }
@@ -191,17 +191,17 @@ Compared with npm:@wonderwhy-er/desktop-commander@0.2.50, read on 2027-01-01 (do
   …
 ```
 
-It also takes an earlier JSON report of the suite. That saves the second scan, but the rules may have changed in between, and then the report says which tool has another version. The score and the verdict are about the target as it is now and stay as they are.
+It also takes an earlier JSON report of the suite, which is the only way to compare the two layers that need an adapter. That saves the second scan, but the rules may have changed in between, and then the report says which tool has another version. The score and the verdict are about the target as it is now and stay as they are.
 
-- **The same finding** is one where the same rule says the same about the same file and the same line of code. Its line number may change, and so may the names that a bundler makes up for files and variables. Code that moved to a file of the same name in another folder counts as before. A line that was rewritten counts as new.
+- **The same finding** is one where the same rule says the same about the same file and the same line of code. Its line number may change, and so may the names that a bundler makes up for files and variables. Code that moved to a file of the same name in another folder counts as before, unless it came out of the tests or examples. A line that was rewritten counts as new.
 - **A report on a folder or a file holds no code**, unless it was made with `--show-code`. Against such a report only the number of equal findings in each file counts, so one that is fixed while another of the same kind comes up in the same file goes unnoticed. Comparing with another folder does not have this gap.
-- **A layer that has no result any more** is listed, and its findings are not taken for fixed.
+- **A layer that has no result any more** is listed, and its findings are not taken for fixed. When a layer could not read everything, neither then nor now, a note says what was left out.
 
 ## As a gate
 
 `--fail-under <score>` exits with 1 when the total is lower **or when there is no total**. 75 lets through exactly the runs with the verdict `ok`, 40 stops exactly those with `do-not-use`. Exit code 2 means wrong usage.
 
-`--fail-on-new <severity>` goes with `--compare` and is for a project that cannot get to 75 yet. It exits with 1 when a finding is new that is this severe or worse, **or when a layer that had a result or a score has none now**, because something new could hide there.
+`--fail-on-new <severity>` goes with `--compare` and is for a project that cannot get to 75 yet. It exits with 1 when a finding is new that is this severe or worse, **or when a layer failed, or has lost the result or the score that it had then**, because something new could hide there.
 
 A report from the last run is removed from `--output` before the scan. It would be scanned along with the project, and after a crash an old pass would still lie there.
 

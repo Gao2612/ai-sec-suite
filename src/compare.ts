@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { markOf } from "./aside.js";
 import { SEVERITIES, UsageError, type Change, type Comparison, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
 
 /** The layers that read the target. What the other two say depends on a program that answers differently each time. */
@@ -14,7 +15,8 @@ const codeOf = ({ snippet = "" }: Finding) => (snippet.startsWith("…") || snip
 /**
  * What came up and what went away between two reports. A finding is the same
  * when the same rule says the same about the same file and, where both reports
- * hold the code, about the same line of code. Its line number may change.
+ * hold the code, about the same line of code. Its line number may change, and
+ * its folder, as long as it does not come out of the tests or examples.
  */
 export function compareReports(before: SuiteReport, now: SuiteReport): Comparison {
   const c: Comparison = {
@@ -31,10 +33,16 @@ export function compareReports(before: SuiteReport, now: SuiteReport): Compariso
   for (const layer of now.layers) {
     const old = before.layers.find((l) => l.id === layer.id && ran(l));
     const named = (f: Finding): Change => ({ layer: layer.id, ...f });
+    if (layer.status === "error") {
+      // Whatever it did then: nothing was looked at now.
+      c.lost.push(layer.id);
+      c.notes.push(`${layer.title} failed this time: ${layer.reason}${old === undefined ? "" : `. Nothing can be said about its earlier findings (${old.findings.length})`}`);
+      continue;
+    }
     if (!ran(layer)) {
       if (old === undefined) continue;
       // Left out on purpose, or a test that needs an adapter.
-      if (layer.status === "error" || (READS.has(layer.id) && layer.reason !== LEFT_OUT)) c.lost.push(layer.id);
+      if (READS.has(layer.id) && layer.reason !== LEFT_OUT) c.lost.push(layer.id);
       c.notes.push(`${layer.title} gave no result this time, so nothing can be said about its earlier findings (${old.findings.length})`);
       continue;
     }
@@ -47,6 +55,7 @@ export function compareReports(before: SuiteReport, now: SuiteReport): Compariso
       c.lost.push(layer.id);
       c.notes.push(`${layer.title} had a score then and has none now: ${layer.reason}`);
     }
+    if (old.status === "ungraded" && layer.status === "ungraded") c.notes.push(`${layer.title} had no score then either, so something new can hide in what it did not read: ${layer.reason}`);
     if (old.toolVersion !== layer.toolVersion) c.notes.push(`${layer.tool} was ${old.toolVersion} then and is ${layer.toolVersion} now. Its rules may have changed, and not the target`);
     const { added, gone } = difference(old.findings, layer.findings, READS.has(layer.id));
     c.added.push(...added.map(named));
@@ -72,11 +81,14 @@ export function whatIsNew({ added, lost }: Comparison, atLeast: Severity): strin
 function difference(before: Finding[], now: Finding[], byFile: boolean): Difference {
   // `1.2.3 is 25 hours old` says the same the next day. What a benchmark says about a failed check holds the answer that it got.
   const about = (f: Finding) => (byFile ? [f.severity, f.rule, f.title, f.file === undefined ? f.message.replace(/\d+/g, "#") : f.message.replace(/`[\w$]{1,3}`/g, "`_`")] : [f.severity, f.rule]);
-  const first = pairUp(before, now, (f) => JSON.stringify([...about(f), nameOf(f.file)]), matchPlaces);
+  const first = pairUp(before, now, (f) => JSON.stringify([...about(f), nameOf(f.file), isAside(f)]), matchPlaces);
   if (![...first.added, ...first.gone].every((f) => f.snippet !== undefined)) return first;
   // The same code in a file of the same name has only moved to another folder.
-  return pairUp(first.gone, first.added, (f) => JSON.stringify([...about(f), nameOf(f.file?.split("/").at(-1)).replace(/\.\w+$/, ""), codeOf(f)]), matchAny);
+  return pairUp(first.gone, first.added, (f) => JSON.stringify([...about(f), nameOf(f.file?.split("/").at(-1)).replace(/\.\w+$/, ""), codeOf(f)]), matchMoved);
 }
+
+/** In tests or examples, and nowhere else. */
+const isAside = (f: Finding) => f.file !== undefined && [f.file, ...(f.alsoAt ?? []).map((p) => p.file)].every((file) => markOf(file) !== undefined);
 
 interface Difference {
   added: Finding[];
@@ -97,6 +109,15 @@ function pairUp(before: Finding[], now: Finding[], key: (f: Finding) => string, 
 }
 
 const matchAny = (before: Finding[], now: Finding[]): Difference => ({ added: now.slice(before.length), gone: before.slice(now.length) });
+
+/** Code that comes out of the tests can run from now on, so it counts as new there. Any other move changes nothing. */
+function matchMoved(before: Finding[], now: Finding[]): Difference {
+  const split = (findings: Finding[]) => [findings.filter((f) => !isAside(f)), findings.filter(isAside)];
+  const [[used, aside], [usedNow, asideNow]] = [split(before), split(now)];
+  const inUse = matchAny(used, usedNow);
+  const rest = matchAny([...aside, ...inUse.gone], asideNow);
+  return { added: [...inUse.added, ...rest.added], gone: rest.gone };
+}
 
 /** Findings that only differ in their place, or in the line of code there when both reports show it. */
 function matchPlaces(before: Finding[], now: Finding[]): Difference {

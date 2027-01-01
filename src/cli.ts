@@ -44,7 +44,7 @@ Options:
   --compare <report|target>   Say what is new since an earlier JSON report, or since another target such
                               as npm:<name>@<version in use>. Score and verdict stay as they are
   --fail-on-new <severity>    With --compare: exit with 1 when a finding is new that is critical, high,
-                              medium or low, or worse, and when a layer has no result any more
+                              medium or low, or worse, and when a layer failed or lost its result
   --timeout <seconds>         Time allowed per layer (default: 900)
   --tools-dir <folder>        Use built checkouts of the tools from this folder
   --self-test                 Run the whole chain on the bundled samples

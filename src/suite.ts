@@ -21,6 +21,7 @@ export async function runSuite({ compare, ...options }: SuiteOptions): Promise<S
   if (typeof compare === "string") {
     const layers = options.layers?.filter((id) => LAYERS.find((l) => l.id === id)?.readsTarget);
     if (options.target === undefined || layers?.length === 0) throw new UsageError("Only the layers that read a target can compare it with another one");
+    if ([options.ingestCmd, options.ingestAdapter, options.agentCmd, options.agentAdapter].some((o) => o !== undefined)) throw new UsageError("An adapter tests the same program, whatever the target is. To compare its results, take an earlier JSON report");
     earlier = await scan({
       target: compare,
       ...(layers === undefined ? {} : { layers }),

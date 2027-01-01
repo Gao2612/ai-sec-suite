@@ -97,6 +97,49 @@ test("a layer that has no result any more is no progress, and the gate stays shu
   assert.match(chosen.notes.join(), /Source code gave no result this time, so nothing can be said about its earlier findings \(1\)/);
 });
 
+test("a layer that failed this time keeps the gate shut, whatever it did before", async () => {
+  const good = { supply: supply(100), config: config(100) };
+  const failed = await run({ code: "process.exit(3);", ...good });
+  // It failed then too, it was left out then, or the earlier report does not know it.
+  const earlier = [failed, await run({ supply: supply(100) }, { layers: ["supply"] }), { ...failed, layers: failed.layers.filter((l) => l.id !== "code") }];
+  for (const before of earlier) {
+    const c = compareReports(before, failed);
+    assert.deepEqual(c.lost, ["code"]);
+    assert.equal(whatIsNew(c, "critical").length, 1);
+    assert.match(c.notes.join("\n"), /Source code failed this time: /);
+  }
+  // Nobody asked for this one, then or now.
+  const alone = await run({ supply: supply(100) }, { layers: ["supply"] });
+  assert.deepEqual([compareReports(alone, alone).lost, compareReports(alone, alone).notes], [[], []]);
+});
+
+test("what could not be read then or now is mentioned", async () => {
+  const unread = (file: string) => run({ code: code(null, [finding("high")], { skippedFiles: [{ file, reason: "symlink", sourceCode: true }] }) }, { layers: ["code"] });
+  const c = compareReports(await unread("x.ts"), await unread("y.ts"));
+  assert.deepEqual([c.lost, c.added.length, c.unchanged], [[], 0, 1]);
+  assert.match(c.notes.join("\n"), /Source code had no score then either.*y\.ts \(symlink\)/);
+});
+
+test("code that moves out of the tests is new, and the other way round it is not", async () => {
+  const vulnerable = (file: string, extra: object = {}) => at(file, 1, "exec(req.query.cmd)", extra);
+  const count = async (before: object[], now: object[]) => {
+    const c = await compare(before, now);
+    return [c.added.length, c.gone.length, c.unchanged];
+  };
+  for (const file of ["tests/server.js", "examples/a/server.js", "src/__tests__/server.js"]) {
+    assert.deepEqual(await count([vulnerable(file)], [vulnerable("server.js")]), [1, 1, 0], file);
+    assert.deepEqual(await count([vulnerable("server.js")], [vulnerable(file)]), [0, 0, 1], file);
+  }
+  assert.deepEqual(await count([vulnerable("tests/server.js")], [vulnerable("e2e/tests/server.js")]), [0, 0, 1]);
+  // One of two comes from the program, in whichever order they are listed.
+  for (const order of [["a/server.js", "tests/server.js"], ["tests/server.js", "a/server.js"]]) {
+    assert.deepEqual(await count(order.map((f) => vulnerable(f)), [vulnerable("b/server.js"), vulnerable("examples/server.js")]), [0, 0, 2]);
+    assert.deepEqual(await count(order.map((f) => vulnerable(f)), [vulnerable("b/server.js"), vulnerable("c/server.js")]), [1, 1, 1]);
+  }
+  // A test that now stands in the program as well.
+  assert.deepEqual(await count([vulnerable("tests/server.js")], [vulnerable("tests/server.js", { alsoAt: [{ file: "server.js", line: 1 }] })]), [1, 1, 0]);
+});
+
 test("a layer that ran for the first time counts as new, and another version of a tool is mentioned", async () => {
   const c = compareReports(await run({ supply: supply(100) }, { layers: ["supply"] }), await run({ code: code(50, [finding("high")]), supply: supply(100, [], { toolVersion: "10.0.0" }), config: config(100) }));
   assert.deepEqual([c.added.length, c.added[0].layer], [1, "code"]);
@@ -134,6 +177,8 @@ test("another target is read with the same tools, and private code stays out of 
   const { timestamp: ___, ...plain } = await runSuite({ target: now, toolsDir });
   assert.deepEqual(alone, plain);
   await assert.rejects(runSuite({ target: undefined, agentCmd: "x", compare: before, toolsDir }), /Only the layers that read a target/);
+  // The adapter runs the same program for both, so its result would always look new.
+  for (const adapter of [{ agentCmd: "x" }, { agentAdapter: "x" }, { ingestCmd: "x" }, { ingestAdapter: "x" }]) await assert.rejects(runSuite({ target: now, compare: before, toolsDir, ...adapter }), /take an earlier JSON report/);
 });
 
 test("text, JSON and SARIF say what is new", async () => {
@@ -173,6 +218,13 @@ test("--fail-on-new looks at what is new only, and a wrong --compare is 2", asyn
   assert.equal(start([], "--fail-on-new", "high").status, 2);
   assert.equal(start([], ...against, "severe").status, 2);
   assert.equal(start([], "--compare", path.join(dir, "missing.json")).status, 2);
+});
+
+test("--fail-on-new fails when nothing could be read", () => {
+  const dir = project([]);
+  const r = spawnSync(process.execPath, [cli, dir, "--compare", dir, "--layers", "code", "--fail-on-new", "high", "--tools-dir", path.join(dir, "missing")], { encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /Failing: something new could hide in what was not read this time: code/);
 });
 
 test("a report that is cut, changed or of another kind is refused before anything runs", async () => {
