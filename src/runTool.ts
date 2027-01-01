@@ -8,6 +8,8 @@ const require = createRequire(import.meta.url);
 
 /** How long a tool gets to clean up after itself before it is killed. */
 const GRACE_MS = 2000;
+/** How long to wait for the rest of its output after it ended. */
+const LAST_WORDS_MS = 1000;
 /** On Windows there are no process groups, and only the tool itself is stopped. */
 const GROUPS = process.platform !== "win32";
 
@@ -104,8 +106,16 @@ export async function runScript(command: string, args: string[], options: Omit<R
         running.delete(child);
         // Helpers that an adapter left behind.
         if (GROUPS) signal(child, "SIGKILL");
-        child.stderr.destroy();
-        resolve({ ending: name === null ? `exit code ${code}` : name, stderr, timedOut });
+        // What the tool said last can still be on its way, and that is the reason why it failed.
+        const done = () => {
+          clearTimeout(limit);
+          child.stderr.destroy();
+          resolve({ ending: name === null ? `exit code ${code}` : name, stderr, timedOut });
+        };
+        // A helper that left the group may hold on to the pipe for good.
+        const limit = setTimeout(done, LAST_WORDS_MS);
+        if (child.stderr.closed) done();
+        else child.stderr.once("close", done);
       });
     });
     if (timedOut) throw new Error(`no result within ${options.timeoutMs / 1000} seconds`);

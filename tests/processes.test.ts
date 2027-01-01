@@ -80,6 +80,51 @@ test("an interrupted suite takes its tools and temporary files with it", posix, 
   assert.deepEqual(fs.readdirSync(tmp), []);
 });
 
+/** Nothing else happens in this process until then. */
+const blockUntil = (condition: () => boolean) => {
+  for (const end = Date.now() + 10_000; !condition() && Date.now() < end; ) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+  assert.ok(condition());
+  // The signal about the end of a process comes a moment after it.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+};
+
+test("the last words of a tool are heard, even when its end is noticed first", { skip: !fs.existsSync("/proc/self/stat") && "needs /proc" }, async () => {
+  const dir = temp();
+  const [ready, go] = [path.join(dir, "ready"), path.join(dir, "go")];
+  const tool = `const fs = require("fs"); fs.writeFileSync(${JSON.stringify(ready)}, String(process.pid)); while (!fs.existsSync(${JSON.stringify(go)})); console.error("Not a folder: x"); process.exit(3);`;
+  const result = run({ config: tool }, { layers: ["config"] });
+  assert.ok(await until(() => fs.existsSync(ready) && fs.readFileSync(ready, "utf8") !== ""));
+  const ended = (pid: number | undefined) => !alive(pid as number);
+  // When one process ends, Node looks for all that did. So this one ends first, and the tool
+  // while its output is handled: then the end of the tool comes up before what it wrote.
+  const other = spawn(process.execPath, ["-e", `const fs = require("fs"); fs.writeSync(2, "1"); setTimeout(() => fs.writeSync(2, "2"), 300);`], { stdio: ["ignore", "ignore", "pipe"] });
+  other.stderr.once("data", () => {
+    blockUntil(() => ended(other.pid));
+    other.stderr.once("data", () => {
+      fs.writeFileSync(go, "");
+      blockUntil(() => ended(pids(ready)[0]));
+    });
+  });
+  assert.equal(layer(await result, "config").reason, "Not a folder: x");
+});
+
+test("a helper that got away and holds on to the output does not hold up the suite", posix, async () => {
+  const file = path.join(temp(), "pid");
+  const tool = `const helper = require("child_process").spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: ["ignore", "ignore", "inherit"] });
+require("fs").writeFileSync(${JSON.stringify(file)}, String(helper.pid));
+console.error("Not a folder: x");
+process.exit(3);`;
+  const start = Date.now();
+  const r = await run({ config: tool }, { layers: ["config"], timeoutMs: 60_000 });
+  const took = Date.now() - start;
+  const [helper] = pids(file);
+  const held = alive(helper);
+  process.kill(helper, "SIGKILL");
+  assert.ok(held);
+  assert.equal(layer(r, "config").reason, "Not a folder: x");
+  assert.ok(took < 15_000, `${took} ms`);
+});
+
 test("a reader that stops early does not change the exit code", posix, async () => {
   const many = { ...config(80), findings: Array.from({ length: 20_000 }, () => ({ severity: "low", ruleId: "r", title: "t", evidence: "e", why: "w".repeat(200) })) };
   const suite = spawn(process.execPath, [cli, temp(), "--layers", "config", "--tools-dir", fakeTools({ config: many }), "--format", "json", "--fail-under", "90"], { stdio: ["ignore", "pipe", "pipe"] });
