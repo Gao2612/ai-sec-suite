@@ -1,0 +1,257 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { compareReports, readReport, whatIsNew } from "../src/compare.js";
+import { formatJson, formatText } from "../src/report.js";
+import { formatSarif } from "../src/sarif.js";
+import { runSuite } from "../src/suite.js";
+import type { Comparison, SuiteReport } from "../src/types.js";
+import { agent, cli, code, config, fakeTools, finding, run, supply, temp, write } from "./helpers.js";
+
+/** A finding of the source code layer. The tool hands over the code, and the suite shows it only for published packages. */
+const at = (file: string, line: number, snippet?: string, extra: object = {}) => finding("high", { file, line, ...(snippet === undefined ? {} : { snippet }), ...extra });
+const scan = (findings: object[], extra: object = {}) => run({ code: code(50, findings, extra) }, { layers: ["code"], showCode: true });
+const compare = async (before: object[], now: object[]): Promise<Comparison> => compareReports(await scan(before), await scan(now));
+const places = (list: Comparison["added"]) => list.map((f) => `${f.file}:${f.line}`);
+const save = (r: SuiteReport, file = path.join(temp(), "before.json")) => {
+  fs.writeFileSync(file, `${formatJson(r)}\n`);
+  return file;
+};
+
+test("lines that only moved are not new, and one more of the same kind is", async () => {
+  const c = await compare([at("a.js", 10), at("a.js", 50), at("a.js", 90)], [at("a.js", 10), at("a.js", 30), at("a.js", 52), at("a.js", 92)]);
+  assert.deepEqual([places(c.added), c.gone.length, c.unchanged], [["a.js:30"], 0, 3]);
+  const same = await compare([at("a.js", 10), at("b.js", 5)], [at("b.js", 7), at("a.js", 4)]);
+  assert.deepEqual([same.added.length, same.gone.length, same.unchanged], [0, 0, 2]);
+});
+
+test("with the code at hand, a problem that took the place of another one is new", async () => {
+  const c = await compare([at("a.js", 10, "exec(build)")], [at("a.js", 10, "exec(req.query.cmd)")]);
+  assert.deepEqual([places(c.added), places(c.gone), c.unchanged], [["a.js:10"], ["a.js:10"], 0]);
+});
+
+test("another rule, severity, message or file is another finding", async () => {
+  for (const other of [at("b.js", 3), at("a.js", 3, undefined, { ruleId: "MCP-002" }), at("a.js", 3, undefined, { severity: "critical" }), at("a.js", 3, undefined, { message: "another" })]) {
+    const c = await compare([at("a.js", 3)], [other]);
+    assert.deepEqual([c.added.length, c.gone.length], [1, 1], JSON.stringify(other));
+  }
+});
+
+test("a new build of the same code is not new", async () => {
+  // Names of files and variables that a bundler makes up, taken from real packages.
+  const pairs: [object, object][] = [
+    [at("dist/chunk-2UTVU2TT.js", 135, "res = await fetch(url, {"), at("dist/chunk-BYMKMR7F.js", 140, "res = await fetch(url, {")],
+    [at("dist/src-CmehvwRu.js", 1, "eval(x)"), at("dist/src-DTKWXIqv.js", 9, "eval(x)")],
+    [at("static/main.4f2a91c0be77.js", 1), at("static/main.90bb1f3c2e1d.js", 1)],
+    [at("cli.js", 2, "…a of o)this.content.push(a)}compile(){let t=Function,n=this?.args;return new t(...n"), at("cli.js", 3, "…i of s)this.content.push(i)}compile(){let r=Function,e=this?.args;return new r(...e")],
+    [at("cli.js", 2, "…exec(", { message: "passed to `q`; use" }), at("cli.js", 2, "…exec(", { message: "passed to `F`; use" })],
+    // The same file in another folder.
+    [at("build/src/logger.js", 16, "fs.writeFile(name)"), at("out/gen/logger.js", 10, "fs.writeFile(name)")]
+  ];
+  for (const [before, now] of pairs) {
+    const c = await compare([before], [now]);
+    assert.deepEqual([c.added.length, c.gone.length, c.unchanged], [0, 0, 1], JSON.stringify(now));
+  }
+});
+
+test("code that only looks alike is new", async () => {
+  const pairs: [object, object][] = [
+    // No checksum but a name.
+    [at("lib/user-routes.js", 1, "eval(x)"), at("lib/user-uploads.js", 1, "eval(x)")],
+    [at("lib/user.createRoute.js", 1), at("lib/user.deleteRoute.js", 1)],
+    // Short names count where the line is written by hand.
+    [at("a.js", 1, "run(cmd)"), at("a.js", 1, "run(req)")],
+    [at("a.js", 1, "…exec(build)"), at("a.js", 1, "…exec(payload)")],
+    // Without the code there is nothing to tell a file that moved from one that was fixed and another that was not.
+    [at("old/logger.js", 1), at("new/logger.js", 1)]
+  ];
+  for (const [before, now] of pairs) assert.equal((await compare([before], [now])).added.length, 1, JSON.stringify(now));
+  // A copy in a second folder is one more.
+  assert.equal((await compare([at("a/x.js", 1, "eval(x)")], [at("a/x.js", 1, "eval(x)"), at("b/x.js", 1, "eval(x)")])).added.length, 1);
+});
+
+test("the age of a release is no news on the next day", async () => {
+  const aged = (hours: number) => run({ supply: supply(95, [{ title: "New release", message: `1.2.3 is ${hours} hours old.`, level: "notice" }]) }, { layers: ["supply"] });
+  const c = compareReports(await aged(25), await aged(49));
+  assert.deepEqual([c.added.length, c.unchanged], [0, 1]);
+});
+
+test("a layer that has no result any more is no progress, and the gate stays shut", async () => {
+  const before = await run({ code: code(50, [finding("high")]), supply: supply(100), config: config(100) });
+  const crashed = compareReports(before, await run({ code: "process.exit(3);", supply: supply(100), config: config(100) }));
+  assert.deepEqual([crashed.gone.length, crashed.lost], [0, ["code"]]);
+  assert.match(whatIsNew(crashed, "critical").join(), /could hide in what was not read this time: code/);
+
+  const unread = compareReports(before, await run({ code: code(null, [finding("high")], { skippedFiles: [{ file: "x.ts", reason: "symlink", sourceCode: true }] }), supply: supply(100), config: config(100) }));
+  assert.deepEqual([unread.added.length, unread.lost], [0, ["code"]]);
+
+  // A package that no longer says that it is for AI is not read by this layer.
+  const aside = { ...before, layers: before.layers.map((l) => (l.id === "code" ? { ...l, status: "skipped" as const, findings: [], reason: "made for MCP servers" } : l)) };
+  assert.deepEqual(compareReports(before, aside).lost, ["code"]);
+
+  // The user left it out.
+  const chosen = compareReports(before, await run({ supply: supply(100) }, { layers: ["supply"] }));
+  assert.deepEqual([chosen.lost, whatIsNew(chosen, "low")], [[], []]);
+  assert.match(chosen.notes.join(), /Source code gave no result this time, so nothing can be said about its earlier findings \(1\)/);
+});
+
+test("a layer that failed this time keeps the gate shut, whatever it did before", async () => {
+  const good = { supply: supply(100), config: config(100) };
+  const failed = await run({ code: "process.exit(3);", ...good });
+  // It failed then too, it was left out then, or the earlier report does not know it.
+  const earlier = [failed, await run({ supply: supply(100) }, { layers: ["supply"] }), { ...failed, layers: failed.layers.filter((l) => l.id !== "code") }];
+  for (const before of earlier) {
+    const c = compareReports(before, failed);
+    assert.deepEqual(c.lost, ["code"]);
+    assert.equal(whatIsNew(c, "critical").length, 1);
+    assert.match(c.notes.join("\n"), /Source code failed this time: /);
+  }
+  // Nobody asked for this one, then or now.
+  const alone = await run({ supply: supply(100) }, { layers: ["supply"] });
+  assert.deepEqual([compareReports(alone, alone).lost, compareReports(alone, alone).notes], [[], []]);
+});
+
+test("what could not be read then or now is mentioned", async () => {
+  const unread = (file: string) => run({ code: code(null, [finding("high")], { skippedFiles: [{ file, reason: "symlink", sourceCode: true }] }) }, { layers: ["code"] });
+  const c = compareReports(await unread("x.ts"), await unread("y.ts"));
+  assert.deepEqual([c.lost, c.added.length, c.unchanged], [[], 0, 1]);
+  assert.match(c.notes.join("\n"), /Source code had no score then either.*y\.ts \(symlink\)/);
+});
+
+test("code that moves out of the tests is new, and the other way round it is not", async () => {
+  const vulnerable = (file: string, extra: object = {}) => at(file, 1, "exec(req.query.cmd)", extra);
+  const count = async (before: object[], now: object[]) => {
+    const c = await compare(before, now);
+    return [c.added.length, c.gone.length, c.unchanged];
+  };
+  for (const file of ["tests/server.js", "examples/a/server.js", "src/__tests__/server.js"]) {
+    assert.deepEqual(await count([vulnerable(file)], [vulnerable("server.js")]), [1, 1, 0], file);
+    assert.deepEqual(await count([vulnerable("server.js")], [vulnerable(file)]), [0, 0, 1], file);
+  }
+  assert.deepEqual(await count([vulnerable("tests/server.js")], [vulnerable("e2e/tests/server.js")]), [0, 0, 1]);
+  // One of two comes from the program, in whichever order they are listed.
+  for (const order of [["a/server.js", "tests/server.js"], ["tests/server.js", "a/server.js"]]) {
+    assert.deepEqual(await count(order.map((f) => vulnerable(f)), [vulnerable("b/server.js"), vulnerable("examples/server.js")]), [0, 0, 2]);
+    assert.deepEqual(await count(order.map((f) => vulnerable(f)), [vulnerable("b/server.js"), vulnerable("c/server.js")]), [1, 1, 1]);
+  }
+  // A test that now stands in the program as well.
+  assert.deepEqual(await count([vulnerable("tests/server.js")], [vulnerable("tests/server.js", { alsoAt: [{ file: "server.js", line: 1 }] })]), [1, 1, 0]);
+});
+
+test("a layer that ran for the first time counts as new, and another version of a tool is mentioned", async () => {
+  const c = compareReports(await run({ supply: supply(100) }, { layers: ["supply"] }), await run({ code: code(50, [finding("high")]), supply: supply(100, [], { toolVersion: "10.0.0" }), config: config(100) }));
+  assert.deepEqual([c.added.length, c.added[0].layer], [1, "code"]);
+  assert.match(c.notes.join("\n"), /Source code gave no result then/);
+  assert.match(c.notes.join("\n"), /mcp-supply-audit was 9\.9\.9 then and is 10\.0\.0 now/);
+});
+
+test("a failed case of a benchmark is the same one, whatever the model answered", async () => {
+  const answered = (text: string) => run({ agent: agent(50, [{ id: "A-1", name: "n", technique: "t", status: "compromised", evidence: [text] }]) }, { target: undefined, agentCmd: "x" });
+  const c = compareReports(await answered("one"), await answered("two"));
+  assert.deepEqual([c.added.length, c.unchanged], [0, 1]);
+});
+
+/** Tools whose report lies in the folder that they are to read. */
+const fromTarget = (id: string) => `const a = process.argv, fs = require("fs"), p = require("path"); fs.copyFileSync(p.join(a[2], ${JSON.stringify(`${id}.report`)}), a[a.indexOf("--output") + 1]);`;
+const project = (findings: object[]) => {
+  const dir = temp();
+  write(dir, "code.report", JSON.stringify(code(50, findings)));
+  write(dir, "supply.report", JSON.stringify(supply(100)));
+  write(dir, "config.report", JSON.stringify(config(100)));
+  return dir;
+};
+
+test("another target is read with the same tools, and private code stays out of the report", async () => {
+  const toolsDir = fakeTools(Object.fromEntries(["code", "supply", "config"].map((id) => [id, fromTarget(id)])));
+  const [before, now] = [project([at("a.js", 1, "exec(old_line)")]), project([at("a.js", 1, "exec(new_line)")])];
+  const r = await runSuite({ target: now, compare: before, toolsDir });
+  const c = r.comparison as Comparison;
+  // Only the code tells these two apart.
+  assert.deepEqual([c.added.length, c.gone.length, c.target], [1, 1, before]);
+  assert.ok(!/old_line|new_line/.test(JSON.stringify(r)));
+  assert.match(JSON.stringify(await runSuite({ target: now, compare: before, toolsDir, showCode: true })), /old_line/);
+  // It changes neither the score nor the verdict.
+  const { comparison: _, timestamp: __, ...alone } = r;
+  const { timestamp: ___, ...plain } = await runSuite({ target: now, toolsDir });
+  assert.deepEqual(alone, plain);
+  await assert.rejects(runSuite({ target: undefined, agentCmd: "x", compare: before, toolsDir }), /Only the layers that read a target/);
+  // The adapter runs the same program for both, so its result would always look new.
+  for (const adapter of [{ agentCmd: "x" }, { agentAdapter: "x" }, { ingestCmd: "x" }, { ingestAdapter: "x" }]) await assert.rejects(runSuite({ target: now, compare: before, toolsDir, ...adapter }), /take an earlier JSON report/);
+});
+
+test("text, JSON and SARIF say what is new", async () => {
+  const before = await scan([at("a.js", 1), at("old.js", 2)]);
+  const now = await scan([at("a.js", 3), at("b.js", 4), at("c.js", 5, undefined, { message: "x\u001b[2J" })]);
+  const r = { ...now, comparison: compareReports(before, now) };
+  const text = formatText(r);
+  assert.match(text, /Compared with .* \(review, 50\/100\): 2 new, 1 gone, 1 as before\n {2}New \[HIGH\] MCP-001 t {2}b\.js:4\n/);
+  assert.match(text, / {2}Gone \[HIGH\] MCP-001 t {2}old\.js:2/);
+  assert.ok(!text.includes("\u001b"));
+  const [sarif] = (JSON.parse(formatSarif(r)) as { runs: { results: { baselineState: string }[]; invocations: object[] }[] }).runs;
+  assert.deepEqual(sarif.results.map((x) => x.baselineState), ["unchanged", "new", "new"]);
+  assert.match(JSON.stringify(sarif.invocations), /2 new, 1 gone, 1 as before/);
+  assert.ok(!formatSarif(now).includes("baselineState"));
+});
+
+test("--fail-on-new looks at what is new only, and a wrong --compare is 2", async () => {
+  const dir = project([at("a.js", 1, undefined, { severity: "critical" })]);
+  const tools = (findings: object[]) => fakeTools({ code: code(0, findings), supply: supply(100), config: config(100) });
+  const start = (findings: object[], ...args: string[]) => spawnSync(process.execPath, [cli, dir, "--tools-dir", tools(findings), ...args], { encoding: "utf8" });
+  const [old, medium] = [at("a.js", 1, undefined, { severity: "critical" }), at("b.js", 1, undefined, { severity: "medium" })];
+  const report = path.join(temp(), "r.json");
+  assert.equal(start([old], "--format", "json", "--output", report).status, 0);
+  const against = ["--compare", report, "--fail-on-new"];
+  assert.equal(start([old], ...against, "low").status, 0);
+  assert.equal(start([old, medium], ...against, "high").status, 0);
+  const failed = start([old, medium], ...against, "medium");
+  assert.equal(failed.status, 1);
+  assert.match(failed.stderr, /Failing: 1 new finding is medium or worse/);
+  assert.equal(start([old, medium], "--compare", report).status, 0);
+  assert.equal(start([old], ...against, "low", "--fail-under", "40").status, 1);
+
+  // The new report can take the place of the one that it is compared with.
+  assert.equal(start([old, medium], ...against, "low", "--format", "json", "--output", report).status, 1);
+  assert.equal(start([old, medium], ...against, "low", "--format", "json", "--output", report).status, 0);
+
+  assert.equal(start([], "--fail-on-new", "high").status, 2);
+  assert.equal(start([], ...against, "severe").status, 2);
+  assert.equal(start([], "--compare", path.join(dir, "missing.json")).status, 2);
+});
+
+test("--fail-on-new fails when nothing could be read", () => {
+  const dir = project([]);
+  const r = spawnSync(process.execPath, [cli, dir, "--compare", dir, "--layers", "code", "--fail-on-new", "high", "--tools-dir", path.join(dir, "missing")], { encoding: "utf8" });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /Failing: something new could hide in what was not read this time: code/);
+});
+
+test("a report that is cut, changed or of another kind is refused before anything runs", async () => {
+  const good = await scan([at("a.js", 1)]);
+  assert.deepEqual(readReport(save(good)), good);
+  const json = formatJson(good);
+  const file = path.join(temp(), "r.json");
+  const read = (text: string) => {
+    fs.writeFileSync(file, text);
+    return () => readReport(file);
+  };
+  assert.throws(read(json.slice(0, -20)), /not complete/);
+  assert.throws(read(json.replace('"schemaVersion": 1', '"schemaVersion": 2')), /only the JSON report/);
+  assert.throws(read(formatSarif(good)), /no SARIF/);
+  for (const [from, to] of [[/"findings": \[/, '"findings": [null,'], [/"severity": "high"/, '"severity": "none"'], [/"message": "m"/, '"message": 4'], [/"layers": \[/, '"layers": [7,'], [/"timestamp": "[^"]*"/, '"timestamp": null']] as [RegExp, string][]) {
+    assert.throws(read(json.replace(from, to)), /damaged/, to);
+  }
+  // A configuration is a target like any other.
+  assert.equal(read('{"mcpServers": {}}')(), undefined);
+  assert.equal(read("{ not json")(), undefined);
+});
+
+test("thousands of findings are compared in seconds", async () => {
+  const many = (shift: number) => Array.from({ length: 60_000 }, (_, i) => at(`f${i % 300}.js`, i + shift, `…run(${"a,".repeat(90)}${i})`));
+  const [before, now] = [await scan(many(0)), await scan([...many(7), at("z.js", 1, "eval(x)")])];
+  const start = Date.now();
+  const c = compareReports(before, now);
+  assert.deepEqual([places(c.added), c.gone.length], [["z.js:1"], 0]);
+  assert.ok(Date.now() - start < 8000, `${Date.now() - start} ms`);
+});

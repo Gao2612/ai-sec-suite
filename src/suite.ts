@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { asideNote, hasSevereAside } from "./aside.js";
 import type { FolderReport } from "./folderWorker.js";
+import { compareReports, LEFT_OUT } from "./compare.js";
 import { inTurn } from "./inTurn.js";
 import { LAYERS, type Layer } from "./layers.js";
 import { describeOverlaps } from "./overlaps.js";
@@ -15,14 +16,41 @@ import { VERSION } from "./version.js";
 
 const DEFAULT_TIMEOUT_MS = 900_000;
 
-export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
+export async function runSuite({ compare, ...options }: SuiteOptions): Promise<SuiteReport> {
+  let earlier = typeof compare === "string" ? undefined : compare;
+  if (typeof compare === "string") {
+    const layers = options.layers?.filter((id) => LAYERS.find((l) => l.id === id)?.readsTarget);
+    if (options.target === undefined || layers?.length === 0) throw new UsageError("Only the layers that read a target can compare it with another one");
+    if ([options.ingestCmd, options.ingestAdapter, options.agentCmd, options.agentAdapter].some((o) => o !== undefined)) throw new UsageError("An adapter tests the same program, whatever the target is. To compare its results, take an earlier JSON report");
+    earlier = await scan({
+      target: compare,
+      ...(layers === undefined ? {} : { layers }),
+      exclude: options.exclude,
+      timeoutMs: options.timeoutMs,
+      toolsDir: options.toolsDir,
+      onLayer: options.onLayer && ((title, tool) => options.onLayer?.(`${title} of ${compare}`, tool))
+    });
+  }
+  const report = await scan(options);
+  const comparison = earlier && compareReports(earlier, report);
+  // The code of a published package is public. Any other can hold what no mask knows, and reports end up in build logs.
+  const isPublic = (target: string | null) => options.showCode === true || (target !== null && /^(?:npm|pypi):./.test(target));
+  if (!isPublic(report.target)) {
+    for (const f of [...report.layers.flatMap((l) => l.findings), ...(comparison?.added ?? [])]) delete f.snippet;
+  }
+  if (comparison !== undefined && typeof compare === "string" && !isPublic(compare)) for (const f of comparison.gone) delete f.snippet;
+  return comparison === undefined ? report : { ...report, comparison };
+}
+
+/** One run of the layers. The findings hold the code that they are about. */
+async function scan(options: SuiteOptions): Promise<SuiteReport> {
   const kind = options.target === undefined ? undefined : kindOf(options.target);
   // The full path, because the tools start in another folder. It also keeps a name like "-x" from reading as an option.
   const forTools = kind === undefined || kind === "package" ? options : { ...options, target: path.resolve(options.target as string) };
   const packed = kind === "package" || kind === "archive";
   const plans = LAYERS.map((layer) => {
     const asked = options.layers?.includes(layer.id);
-    if (asked === false) return { layer, plan: { skip: "left out as asked" } };
+    if (asked === false) return { layer, plan: { skip: LEFT_OUT } };
     // What there is to read only shows once the package is unpacked.
     if (packed && layer.needsUnpacking) return { layer, plan: { args: [] } };
     const plan = layer.plan(forTools, kind);
@@ -65,14 +93,14 @@ export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
       }
       const outcome = unpacked?.complete(layer.id, outcomes, options.exclude) ?? outcomes[0];
       if (layer.id === "code" && kind === "folder" && hasSevereAside(outcome.findings)) outcome.notes.push(...(await projectNote(forTools.target as string, outcome, limits.timeoutMs)));
-      // The code of a published package is public. Any other can hold what no mask knows, and reports end up in build logs.
-      return describe(layer, outcome.status, kind === "package" || options.showCode === true ? outcome : withoutCode(outcome));
+      return describe(layer, outcome.status, outcome);
     } catch (err) {
       return describe(layer, "error", { reason: err instanceof Error ? err.message : String(err) });
     }
   };
 
   const layers: LayerReport[] = [];
+  let resolved: string | undefined;
   try {
     const tasks = (reading: boolean) => plans.filter(({ layer }) => layer.readsTarget === reading).map((p) => () => runLayer(p));
     // With one processor to share, each tool would only take longer and come closer to its time limit.
@@ -80,7 +108,9 @@ export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
     // One at a time: the benchmarks start local servers and may drive a local model.
     layers.push(...(await inTurn(tasks(false), 1)));
   } finally {
-    (await unpackedOrNot)?.remove();
+    const unpacked = await unpackedOrNot;
+    if (kind === "package") resolved = unpacked?.target;
+    unpacked?.remove();
   }
 
   return {
@@ -88,6 +118,7 @@ export async function runSuite(options: SuiteOptions): Promise<SuiteReport> {
     version: VERSION,
     schemaVersion: 1,
     target: options.target ?? null,
+    ...(resolved === undefined ? {} : { resolved }),
     timestamp: new Date().toISOString(),
     ...summarize(layers, Object.fromEntries(LAYERS.map((l) => [l.id, l.weight]))),
     layers,
@@ -105,10 +136,6 @@ async function projectNote(folder: string, { findings }: ToolOutcome, timeoutMs:
     // The result stands without it.
     return [];
   }
-}
-
-function withoutCode(outcome: ToolOutcome): ToolOutcome {
-  return { ...outcome, findings: outcome.findings.map(({ snippet: _, ...f }) => f) };
 }
 
 function describe(layer: Layer, status: LayerStatus, outcome: Partial<ToolOutcome>): LayerReport {

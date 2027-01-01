@@ -11,6 +11,8 @@ add --ingest-adapter "$INPUT_INGEST_ADAPTER"
 add --agent-cmd "$INPUT_AGENT_CMD"
 add --agent-adapter "$INPUT_AGENT_ADAPTER"
 add --fail-under "$INPUT_FAIL_UNDER"
+add --compare "${INPUT_COMPARE:-}"
+add --fail-on-new "${INPUT_FAIL_ON_NEW:-}"
 if [ "${INPUT_SINGLE_TURN:-false}" = "true" ]; then args+=(--single-turn); fi
 # One path per line.
 while IFS= read -r line || [ -n "$line" ]; do
