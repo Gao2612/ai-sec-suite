@@ -447,3 +447,14 @@ test("a login that the tool has masked by now is no new finding", async () => {
   const c = compareReports(await go(pairs[0][0]), await go(pairs[0][1].replace("github.com", "evil.example")));
   assert.deepEqual([c.added.length, c.gone.length], [1, 1]);
 });
+
+test("a dependency with an endless address does not hold up the comparison", async () => {
+  const before = await installs(packaged({ y: "^1.0.0" }));
+  for (const address of [`https:${"/".repeat(4e5)}`, `https://x.example/${"eyJ-".repeat(1e5)}`]) {
+    const from = Date.now();
+    const now = await installs(packaged({ y: address }));
+    const r = { ...now, comparison: compareReports(before, now) };
+    assert.match(formatText(r), /New dependency y https:/);
+    assert.ok(Date.now() - from < 10_000);
+  }
+});

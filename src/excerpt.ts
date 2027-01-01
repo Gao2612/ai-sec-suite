@@ -66,9 +66,9 @@ export function excerpt(text: string): string {
 }
 
 /** Keys that say by their first letters whose they are. */
-const KEYS = /\b(?:gh[a-z]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|xox[a-z]-[\w-]{10,}|npm_\w{30,}|hf_\w{20,}|pypi-(?:Ag[\w-]{20,}|[\w-]{40,})|sk-(?=[\w-]*\d)[\w-]{20,}|AKIA[A-Z\d]{16}|AIza[\w-]{30,}|eyJ[\w-]{10,}\.[\w-]{10,}(?:\.[\w-]*)?)/g;
+const KEYS = /\b(?:gh[a-z]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|xox[a-z]-[\w-]{10,}|npm_\w{30,}|hf_\w{20,}|pypi-(?:Ag[\w-]{20,}|[\w-]{40,})|sk-(?=[\w-]{0,200}\d)[\w-]{20,}|AKIA[A-Z\d]{16}|AIza[\w-]{30,}|eyJ[\w-]{10,500}\.[\w-]{10,}(?:\.[\w-]*)?)/g;
 /** What can stand in front of a host. Browsers and npm take a backslash for a slash, and do without one after `https:`. */
-const SCHEME = String.raw`(\b(?:git\+)?(?:https?|ssh|ftp|git):[/\\]*|[/\\]{2,}|\b(?:github|gitlab|bitbucket|gist|sourcehut):)`;
+const SCHEME = String.raw`(\b(?:git\+)?(?:https?|ssh|ftp|git):[/\\]*|(?<![/\\])[/\\]{2,}|\b(?:github|gitlab|bitbucket|gist|sourcehut):)`;
 const AUTHORITY = new RegExp(`${SCHEME}([^\\s/\\\\?#"'\`<>]+)`, "gi");
 const ADDRESS = new RegExp(`${SCHEME}([^\\s"'\`<>]+)`, "gi");
 /** `${TOKEN}` is the name of a secret and not the secret itself. */
