@@ -64,3 +64,30 @@ export function excerpt(text: string): string {
   const from = named.index + named[0].length;
   return line.slice(0, from) + line.slice(from).replace(/(["'`])(?!https?:)[^\s"'`$]{8,}(?=["'`]|$)/g, "$1***");
 }
+
+/** Keys that say by their first letters whose they are. */
+const KEYS = /(?<![\w-])(?:gh[a-z]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|xox[a-z]-[\w-]{10,}|npm_\w{30,}|hf_\w{20,}|pypi-Ag[\w-]{20,}|sk-(?=[\w-]*\d)[\w-]{20,}|AKIA[A-Z\d]{16}|AIza[\w-]{30,}|eyJ[\w-]{10,}\.[\w-]{10,}(?:\.[\w-]*)?)/g;
+/** What can stand in front of a host. Browsers and npm take a backslash for a slash, and do without one after `https:`. */
+const SCHEME = String.raw`(\b(?:git\+)?(?:https?|ssh|ftp|git):[/\\]*|:[/\\]{2,}|\b(?:github|gitlab|bitbucket|gist|sourcehut):)`;
+const AUTHORITY = new RegExp(`${SCHEME}([^\\s/\\\\?#"'\`]+)`, "gi");
+const ADDRESS = new RegExp(`${SCHEME}([^\\s"'\`]+)`, "gi");
+
+/**
+ * Text that is no code, with the logins taken out of the addresses in it. The
+ * host stays, and so does the rest that says where something comes from.
+ */
+export function withoutLogins(text: string): string {
+  return text
+    // A password with a slash in it. Behind the colon could also be a port.
+    .replace(ADDRESS, (all, scheme: string, rest: string) => (/^[^/\\?#@:[]*:(?!\d{0,5}(?:[/\\?#]|$)|\$?\{|%[sd])[^/\\?#@]*[/\\?#]/.test(rest) && rest.includes("@") ? `${scheme}***${rest.slice(rest.lastIndexOf("@"))}` : all))
+    .replace(AUTHORITY, (all, scheme: string, authority: string) => {
+      const at = authority.lastIndexOf("@");
+      const login = authority.slice(0, Math.max(at, 0));
+      // `git` is who everyone is at GitHub, and `${TOKEN}` only says where it comes from.
+      return at < 0 || login === "git" || /^(?:[^:]*:)?\$?\{[^{}:]+\}$/.test(login) ? all : `${scheme}***${authority.slice(at)}`;
+    })
+    .replace(/([?&;#][\w.-]{0,40}(?:key|sig|signature|token|secret|pass|pwd|auth|session|credential|code)[\w-]{0,20}=)(?!\$|\{)[^&\s"'`#]{3,}/gi, "$1***")
+    // Under another name, by its looks. A commit has no capital letters.
+    .replace(/([?&;][\w.-]{1,60}=)(?=[^&\s]{0,200}\d)(?=[^&\s]{0,200}[a-z])(?=[^&\s]{0,200}[A-Z])[\w+/=~%-]{20,}(?=[&#\s]|$)/g, "$1***")
+    .replace(KEYS, "***");
+}

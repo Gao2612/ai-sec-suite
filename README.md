@@ -99,7 +99,7 @@ Total: 39/100 (F), held down from 80 by the findings below
 
 A layer shows its five worst problems. One that comes back in many places takes a single entry, with the next three places under it (`Again at …`) and a count of the rest, so it cannot push the other problems out of sight. Only the text report is shortened: each place still counts, and the JSON report lists every one.
 
-**For a folder, an archive or any other file on your computer, the code stays out of every report format** unless you add `--show-code`. Such code may not be public, and reports end up in build logs. What looks like a password, a key or a token is replaced with `***` in both cases, but that goes by common names and shapes and cannot catch everything. Read a report made with `--show-code` before you pass it on.
+**For a folder, an archive or any other file on your computer, the code stays out of every report format** unless you add `--show-code`. Such code may not be public, and reports end up in build logs. What looks like a password, a key or a token is replaced with `***` in both cases, but that goes by common names and shapes and cannot catch everything. Read a report made with `--show-code` before you pass it on. Logins and tokens in web addresses are also taken out of what the tools say and of the list of dependencies, and the host stays.
 
 **Total.** The weighted average of the layers that gave a score. A critical finding, or a layer below 40, holds the total at 39 or less; a high finding, or a layer below 75, holds it at 74 or less. It is always rounded down. Four good layers cannot hide a bad one.
 

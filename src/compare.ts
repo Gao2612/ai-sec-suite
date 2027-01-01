@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import { markOf } from "./aside.js";
+import { withoutLogins } from "./excerpt.js";
 import { SEVERITIES, UsageError, type Change, type Comparison, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
 
 /** The layers that read the target. What the other two say depends on a program that answers differently each time. */
@@ -18,7 +19,13 @@ const codeOf = ({ snippet = "" }: Finding) => (snippet.startsWith("…") || snip
  * hold the code, about the same line of code. Its line number may change, and
  * its folder, as long as it does not come out of the tests or examples.
  */
-export function compareReports(before: SuiteReport, now: SuiteReport): Comparison {
+export function compareReports(earlier: SuiteReport, now: SuiteReport): Comparison {
+  // Older versions of the suite showed what a tool had to say with the logins in it.
+  const before: SuiteReport = {
+    ...earlier,
+    ...(earlier.dependencies === undefined ? {} : { dependencies: masked(earlier.dependencies) }),
+    layers: earlier.layers.map((l) => ({ ...l, findings: l.findings.map(maskedFinding) }))
+  };
   const c: Comparison = {
     target: before.resolved ?? before.target,
     timestamp: before.timestamp,
@@ -69,6 +76,10 @@ export function compareReports(before: SuiteReport, now: SuiteReport): Compariso
   for (const list of [c.added, c.gone]) list.sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
   return c;
 }
+
+/** A finding, and what a package installs, fit to be shown. */
+export const maskedFinding = (f: Finding): Finding => ({ ...f, title: withoutLogins(f.title), message: withoutLogins(f.message) });
+export const masked = (dependencies: Record<string, string>) => Object.fromEntries(Object.entries(dependencies).map(([name, wanted]) => [name, withoutLogins(wanted)]));
 
 /** The dependencies that are not in the other list. One that comes from elsewhere than the registry has to be there just like that. */
 function without(list: Record<string, string>, other: Record<string, string>): Record<string, string> {

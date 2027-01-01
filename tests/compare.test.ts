@@ -366,3 +366,53 @@ test("a Python dependency that is listed twice is shown with both", async () => 
   assert.deepEqual(now.dependencies, { x: `@ https://evil.example/x.whl ; python_version >= "3" | >=1; python_version < "3"`, y: "" });
   assert.deepEqual(Object.keys(compareReports(before, now).dependencies?.added ?? {}), ["x"]);
 });
+
+test("a login in the address of a dependency stays out of every report", async () => {
+  // Made up, as all the others here.
+  const token = "ghp_0123456789abcdefghijABCDEFGHIJ0123";
+  const addresses: [string, string][] = [
+    [`git+https://someone:${token}@github.com/x/y.git#v1`, "git+https://***@github.com/x/y.git#v1"],
+    [`https://${token}@example.com/y.tgz`, "https://***@example.com/y.tgz"],
+    [`https://example.com/y.tgz?ref=main&access_token=${token}&b=2`, "https://example.com/y.tgz?ref=main&access_token=***&b=2"],
+    [`https://example.com/y.tgz?x=${token}`, "https://example.com/y.tgz?x=***"],
+    [`https://example.com/y.tgz?${token}`, "https://example.com/y.tgz?***"],
+    [`https://a:p@ss:${token}@example.com/y.tgz`, "https://***@example.com/y.tgz"],
+    [`https://a:${token}/#?x@example.com/y.tgz`, "https://***@example.com/y.tgz"],
+    [`https:\\\\a:${token}@example.com/y.tgz`, "https:\\\\***@example.com/y.tgz"],
+    [`github:a:${token}@x/y`, "github:***@x/y"],
+    [`https://example.com/${token}/y.tgz`, "https://example.com/***/y.tgz"]
+  ];
+  const before = await installs(packaged({ y: "^1.0.0" }));
+  for (const [address, shown] of addresses) {
+    const now = await installs(packaged({ y: address }));
+    const r = { ...now, comparison: compareReports(before, now) };
+    // Where it comes from now can still be seen.
+    assert.deepEqual([r.dependencies, r.comparison.dependencies?.added], [{ y: shown }, { y: shown }]);
+    assert.match(formatText(r), /New dependency y /);
+    for (const text of [formatText(r), formatJson(r), formatSarif(r)]) assert.ok(!text.includes(token), address);
+  }
+  const python = await installs(wheel({ "tidy_mcp/__init__.py": "" }, `Requires-Dist: y @ https://a:${token}@example.com/y.whl`));
+  assert.deepEqual(python.dependencies, { y: "@ https://***@example.com/y.whl" });
+
+  // Nothing secret in these.
+  for (const plain of ["git+ssh://git@github.com/x/y.git#0123456789abcdef0123456789abcdef01234567", "git@github.com:x/y.git", "npm:@scope/y@1.0.0", "https://example.com:8080/@scope/y/-/y-1.0.0.tgz", "https://example.com/y.tgz?commit=0123456789abcdef0123456789abcdef01234567#sha256=0123456789abcdef0123456789abcdef", "^1.0.0 || ~2.1"]) {
+    assert.deepEqual((await installs(packaged({ y: plain }))).dependencies, { y: plain });
+  }
+  const moved = await installs(packaged({ y: `https://a:${token}@evil.example/y.tgz` }));
+  assert.deepEqual(compareReports(await installs(packaged({ y: `https://a:${token}@example.com/y.tgz` })), moved).dependencies?.added, { y: "https://***@evil.example/y.tgz" });
+});
+
+test("a login that a tool repeats stays out of the report, and out of the comparison", async () => {
+  const token = "ghp_0123456789abcdefghijABCDEFGHIJ0123";
+  const message = `"y" comes from git+https://a:${token}@github.com/x/y.git.`;
+  const go = (extra: object = {}) => run({ supply: supply(70, [finding("high", { level: "high", title: `From https://${token}@x.example`, message })], { notes: [`See https://x.example/?token=${token}`], ...extra }) }, { layers: ["supply"] });
+  const unread = { summary: { score: null, filesRead: 4 }, unread: [{ file: `https://a:${token}@x.example/a.js`, reason: "too large" }] };
+  for (const r of [await go(), await go(unread)]) for (const text of [formatText(r), formatJson(r), formatSarif(r)]) assert.ok(!text.includes(token));
+  const failed = await run({ supply: `console.error("cannot load https://a:${token}@x.example"); process.exit(3);` }, { layers: ["supply"] });
+  assert.ok(!formatJson(failed).includes(token));
+  // A report from before shows it, and its finding is still the same one.
+  const now = await go();
+  const older = { ...now, layers: now.layers.map((l) => ({ ...l, findings: l.findings.map((f) => ({ ...f, title: `From https://${token}@x.example`, message })) })) };
+  const c = compareReports(older, now);
+  assert.deepEqual([c.added.length, c.gone.length, c.unchanged], [0, 0, 1]);
+});

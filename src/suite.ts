@@ -2,8 +2,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { asideNote, hasSevereAside } from "./aside.js";
+import { withoutLogins } from "./excerpt.js";
 import type { FolderReport } from "./folderWorker.js";
-import { compareReports, LEFT_OUT } from "./compare.js";
+import { compareReports, LEFT_OUT, masked, maskedFinding } from "./compare.js";
 import { inTurn } from "./inTurn.js";
 import { LAYERS, type Layer } from "./layers.js";
 import { describeOverlaps } from "./overlaps.js";
@@ -112,7 +113,7 @@ async function scan(options: SuiteOptions, comparing = false): Promise<SuiteRepo
   } finally {
     const unpacked = await unpackedOrNot;
     if (kind === "package") resolved = unpacked?.target;
-    dependencies = unpacked?.dependencies;
+    dependencies = unpacked?.dependencies && masked(unpacked.dependencies);
     unpacked?.remove();
   }
 
@@ -144,7 +145,7 @@ async function projectNote(folder: string, { findings }: ToolOutcome, timeoutMs:
 
 function describe(layer: Layer, status: LayerStatus, outcome: Partial<ToolOutcome>): LayerReport {
   const score = outcome.score ?? null;
-  const findings = mostSevereFirst(outcome.findings ?? []);
+  const findings = mostSevereFirst((outcome.findings ?? []).map(maskedFinding));
   return {
     id: layer.id,
     title: layer.title,
@@ -154,9 +155,9 @@ function describe(layer: Layer, status: LayerStatus, outcome: Partial<ToolOutcom
     score,
     grade: gradeOf(score),
     weight: 0,
-    ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
+    ...(outcome.reason !== undefined ? { reason: withoutLogins(outcome.reason) } : {}),
     bySeverity: countBySeverity(findings),
     findings,
-    notes: outcome.notes ?? []
+    notes: (outcome.notes ?? []).map(withoutLogins)
   };
 }
