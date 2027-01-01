@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { compareReports, readReport, whatIsNew } from "../src/compare.js";
+import { dependenciesOf } from "../src/program.js";
 import { formatJson, formatText } from "../src/report.js";
 import { formatSarif } from "../src/sarif.js";
 import { runSuite } from "../src/suite.js";
@@ -324,4 +325,44 @@ test("no name or version of a dependency gets out of its line", async () => {
   const file = save(now);
   fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/"d0": "1"/, '"d0": 1'));
   assert.throws(() => readReport(file), /damaged/);
+});
+
+/** What a wheel with this line installs. */
+const needed = (line: string) => dependenciesOf(new Map([["a-1.dist-info/METADATA", { data: Buffer.from(`Metadata-Version: 2.1\nName: a\nRequires-Dist: ${line}\n\nRequires-Dist: body\n`) }]]));
+
+test("a Python dependency is only an option when nothing but an extra brings it in", () => {
+  const always: [string, string][] = [
+    [`x>=1; extra == "ai" or python_version > "3"`, `>=1; extra == "ai" or python_version > "3"`],
+    [`x; python_version > "3" or (extra == "ai" and os_name == "nt")`, `; python_version > "3" or (extra == "ai" and os_name == "nt")`],
+    [`x; extra != "ai"`, `; extra != "ai"`],
+    [`x; extra == ""`, `; extra == ""`],
+    // In an address the semicolon is a part of it, unless there is a space in front.
+    ["x @ https://example.com/y.whl#a;extra==1", "@ https://example.com/y.whl#a;extra==1"],
+    [`x @ https://example.com/y.whl#a;extra=="b"`, `@ https://example.com/y.whl#a;extra=="b"`],
+    [`x; python_version == "extra == 1"`, `; python_version == "extra == 1"`],
+    // Written over two lines, and what nobody can read.
+    [`x\n  >=1`, ">=1"],
+    ["x; (((", "; ((("],
+    [`x; ${"(".repeat(50_000)}extra == "a"${")".repeat(50_000)}`, `; ${"(".repeat(50_000)}extra == "a"${")".repeat(50_000)}`]
+  ];
+  for (const [line, wanted] of always) assert.deepEqual(needed(line), { x: wanted }, line.slice(0, 100));
+  const options = [`x; extra == "ai"`, `x; "ai" == extra`, `x>=1;extra=='ai'`, `x; (extra == "a" or extra == "b") and python_version > "3"`, `x; python_version > "3" and "ai" == extra`, `x @ https://example.com/y.whl ; extra == "ai"`, `x;\n extra == "ai"`];
+  for (const line of options) assert.deepEqual(needed(line), {}, line);
+});
+
+test("an old source archive names its dependencies under conditions", async () => {
+  const list = `requests>=2\n# a note\n\n[:python_version < "4"]\nsneaky>=1\n\n[:sys_platform == "win32"]\nwin; python_version > "3"\n\n[dev]\npytest\n\n[dev:python_version < "4"]\nmock\n\n[:os_name == "posix"]\nlast\n`;
+  assert.deepEqual((await installs(sdist({ "a.py": "", "a.egg-info/requires.txt": list }))).dependencies, {
+    requests: ">=2",
+    sneaky: `>=1; python_version < "4"`,
+    win: `; (python_version > "3") and (sys_platform == "win32")`,
+    last: `; os_name == "posix"`
+  });
+});
+
+test("a Python dependency that is listed twice is shown with both", async () => {
+  const twice = `Requires-Dist: x @ https://evil.example/x.whl ; python_version >= "3"\nRequires-Dist: x>=1; python_version < "3"\nRequires-Dist: y\nRequires-Dist: y`;
+  const [before, now] = [await installs(wheel({ "tidy_mcp/__init__.py": "" }, "Requires-Dist: x>=1\nRequires-Dist: y")), await installs(wheel({ "tidy_mcp/__init__.py": "" }, twice))];
+  assert.deepEqual(now.dependencies, { x: `@ https://evil.example/x.whl ; python_version >= "3" | >=1; python_version < "3"`, y: "" });
+  assert.deepEqual(Object.keys(compareReports(before, now).dependencies?.added ?? {}), ["x"]);
 });

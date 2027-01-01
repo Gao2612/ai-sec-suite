@@ -3,7 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { asides } from "./aside.js";
 import { BUNDLE, dependencyOf, installedFiles, object, readBundle, strings, type Started } from "./bundle.js";
-import { dependenciesOf, installsOnly, packageJson, readLoads, readPackage, readSource, readWheel } from "./program.js";
+import { dependenciesOf, installsOnly, packageJson, readLoads, readPackage, readSource, readWheel, requirementsIn } from "./program.js";
 import { renamed } from "./unpack.js";
 
 /** What the worker tells the suite. */
@@ -189,11 +189,8 @@ export function isAiSoftware(files: Files): boolean {
   const metadata = [...files.keys()].find((f) => /^(?:[^/]+\.dist-info\/METADATA|PKG-INFO)$/.test(f));
   if (metadata !== undefined) {
     const head = text(metadata).split(/\r?\n\r?\n/, 1)[0];
-    for (const [, field, value] of head.matchAll(/^(Name|Keywords|Requires-Dist):[ \t]*(.*)$/gim)) {
-      // `openai>=1; extra == "ai"` is only an option.
-      if (/^requires/i.test(field) && /\bextra\s*==/.test(value)) continue;
-      names.push(...(/^keywords$/i.test(field) ? value.split(/[,\s]+/) : [/^[\w.-]*/.exec(value)?.[0] ?? ""]));
-    }
+    for (const [, value] of head.matchAll(/^(?:Name|Keywords):[ \t]*(.*)$/gim)) names.push(...value.split(/[,\s]+/));
+    for (const line of requirementsIn(text(metadata))) names.push(/^[\w.-]*/.exec(line)?.[0] ?? "");
   } else {
     for (const [, name] of `${text("pyproject.toml")}\n${text("setup.py")}`.matchAll(/["']([\w.-]+)[^"'\n]*["']/g)) names.push(name);
     for (const line of text("requirements.txt").split("\n")) names.push(/^[\w.-]*/.exec(line.trim())?.[0] ?? "");
