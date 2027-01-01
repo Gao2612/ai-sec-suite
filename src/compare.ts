@@ -65,6 +65,7 @@ export function compareReports(before: SuiteReport, now: SuiteReport): Compariso
   if (before.dependencies !== undefined && now.dependencies !== undefined) {
     c.dependencies = { added: without(now.dependencies, before.dependencies), gone: without(before.dependencies, now.dependencies) };
   } else if (now.dependencies !== undefined) c.notes.push("The earlier report does not say what the package installs, so a new dependency would go unnoticed");
+  else if (before.dependencies !== undefined) c.notes.push("It is not known what the target installs now, so a new dependency would go unnoticed");
   for (const list of [c.added, c.gone]) list.sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
   return c;
 }

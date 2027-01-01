@@ -279,6 +279,8 @@ test("a package that installs something new is named, although no layer has read
   const unknown = compareReports(older, now);
   assert.equal(unknown.dependencies, undefined);
   assert.match(unknown.notes.join(), /The earlier report does not say what the package installs/);
+  assert.match(compareReports(now, older).notes.join(), /It is not known what the target installs now/);
+  assert.deepEqual(compareReports(older, older).notes, []);
 });
 
 test("a dependency that comes from another place is new", async () => {
