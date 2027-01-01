@@ -30,6 +30,7 @@ node dist/cli.js npm:some-package
 node dist/cli.js ~/Downloads/some-server.mcpb
 node dist/cli.js ~/.cursor/mcp.json
 node dist/cli.js . --exclude tests --format json --output report.json
+node dist/cli.js npm:some-package@2.1.0 --compare npm:some-package@2.0.3
 ```
 
 To have the command `ai-sec-suite` in every folder, install it from GitHub. That takes about half a minute, because the tools are built on your computer:
@@ -162,17 +163,49 @@ The two benchmarks have no severities of their own. The suite counts each failed
   ],
   "overlaps": [                     // lines that more than one layer reports, most severe first
     { "file": "src/a.ts", "line": 8, "findings": [{ "layer": "code", "severity": "critical", "rule": "MCP-001" }, { "layer": "supply", "severity": "high", "rule": "SA-002" }] }
-  ]
+  ],
+  "comparison": {                   // only with --compare
+    "target": "npm:name@1.2.0",
+    "timestamp": "2026-01-01T00:00:00.000Z",
+    "verdict": "review",            // and the score, as they were then
+    "score": 74,
+    "added": [],                    // findings as above, each with its "layer"
+    "gone": [],
+    "unchanged": 3,
+    "lost": [],                     // layers that had a result or a score then and have none now
+    "notes": []
+  }
 }
 ```
+
+## What is new since the last time
+
+Before you update a package, or merge a change, the question is what came with it. `--compare` takes the version in use, or any other target, reads it with the same tools and says what is different:
+
+```
+$ ai-sec-suite npm:@wonderwhy-er/desktop-commander@0.3.9 --compare npm:@wonderwhy-er/desktop-commander@0.2.50
+
+Compared with npm:@wonderwhy-er/desktop-commander@0.2.50, read on 2027-01-01 (do-not-use, 39/100): 11 new, 8 gone, 53 as before
+  New [HIGH] MCP-002 Potential Path Traversal in Local File Tool  dist/remote-device/device.js:147, …
+  New [HIGH] MCP-003 Potential SSRF in Unvalidated Outbound Fetch Tool  dist/remote-device/diagnostics/upload.js:43
+  …
+```
+
+It also takes an earlier JSON report of the suite. That saves the second scan, but the rules may have changed in between, and then the report says which tool has another version. The score and the verdict are about the target as it is now and stay as they are.
+
+- **The same finding** is one where the same rule says the same about the same file and the same line of code. Its line number may change, and so may the names that a bundler makes up for files and variables. Code that moved to a file of the same name in another folder counts as before. A line that was rewritten counts as new.
+- **A report on a folder or a file holds no code**, unless it was made with `--show-code`. Against such a report only the number of equal findings in each file counts, so one that is fixed while another of the same kind comes up in the same file goes unnoticed. Comparing with another folder does not have this gap.
+- **A layer that has no result any more** is listed, and its findings are not taken for fixed.
 
 ## As a gate
 
 `--fail-under <score>` exits with 1 when the total is lower **or when there is no total**. 75 lets through exactly the runs with the verdict `ok`, 40 stops exactly those with `do-not-use`. Exit code 2 means wrong usage.
 
+`--fail-on-new <severity>` goes with `--compare` and is for a project that cannot get to 75 yet. It exits with 1 when a finding is new that is this severe or worse, **or when a layer that had a result or a score has none now**, because something new could hide there.
+
 A report from the last run is removed from `--output` before the scan. It would be scanned along with the project, and after a crash an old pass would still lie there.
 
-There is no release yet, so pin a commit:
+Pin the commit of a [release](https://github.com/Gao2612/ai-sec-suite/releases):
 
 ```yaml
 - uses: Gao2612/ai-sec-suite@<commit-sha>
@@ -184,6 +217,26 @@ There is no release yet, so pin a commit:
 ```
 
 The action prints the report and writes the JSON to `ai-sec-suite.json`.
+
+On a pull request, this stops only what the change itself brings in:
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    path: now
+- uses: actions/checkout@v4
+  with:
+    ref: ${{ github.base_ref }}
+    path: before
+- uses: Gao2612/ai-sec-suite@<commit-sha>
+  with:
+    target: now
+    compare: before
+    fail-on-new: high
+    fail-under: ""
+```
+
+Do not compare with a report that lies in the repository itself: a pull request could change it along with the code.
 
 ### GitHub code scanning
 

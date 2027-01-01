@@ -30,6 +30,7 @@ node dist/cli.js npm:some-package
 node dist/cli.js ~/Downloads/some-server.mcpb
 node dist/cli.js ~/.cursor/mcp.json
 node dist/cli.js . --exclude tests --format json --output report.json
+node dist/cli.js npm:some-package@2.1.0 --compare npm:some-package@2.0.3
 ```
 
 想在任何文件夹里都能用 `ai-sec-suite` 这个命令，可以直接从 GitHub 装。工具要在你的电脑上构建，大约半分钟：
@@ -125,13 +126,34 @@ Total: 39/100 (F), held down from 80 by the findings below
 
 JSON 的字段见[英文说明](README.md#json)。
 
+## 和上次比，多了什么
+
+升级一个包、合并一次改动之前，真正想知道的是它带来了什么。`--compare` 后面写正在用的版本，或者别的任何目标，总控台会用同一套工具把它也查一遍，说出哪里不同：
+
+```
+$ ai-sec-suite npm:@wonderwhy-er/desktop-commander@0.3.9 --compare npm:@wonderwhy-er/desktop-commander@0.2.50
+
+Compared with npm:@wonderwhy-er/desktop-commander@0.2.50, read on 2027-01-01 (do-not-use, 39/100): 11 new, 8 gone, 53 as before
+  New [HIGH] MCP-002 Potential Path Traversal in Local File Tool  dist/remote-device/device.js:147, …
+  New [HIGH] MCP-003 Potential SSRF in Unvalidated Outbound Fetch Tool  dist/remote-device/diagnostics/upload.js:43
+  …
+```
+
+`New` 是新增的，`Gone` 是没有了的。也可以给它一份总控台以前的 JSON 报告，省掉第二次扫描；不过这期间规则可能变了，报告会写明哪个工具换了版本。总分和判断只看目标现在的样子，不受对比影响。
+
+- **什么算同一个问题**：同一条规则，对同一个文件里的同一行代码说了同样的话。行号可以变，打包工具给文件和变量起的名字也可以变。代码挪到别的文件夹、文件名没变，也算原来那个。改写过的那一行算新增。
+- **文件夹和单个文件的报告里没有代码**，除非当时加了 `--show-code`。和这种报告对比时，只数每个文件里同样的问题有几个，所以同一个文件里修好一个、又冒出一个同类的，看不出来。直接和另一个文件夹对比就没有这个缺口。
+- **某一层这次没有结果**时会写明，它以前的问题不会当成修好了。
+
 ## 当关卡用
 
 `--fail-under <分数>`：总分低于这个数，**或者没有总分**，就以退出码 1 结束。填 75，正好只放行判断为 `ok` 的；填 40，正好只拦 `do-not-use`。退出码 2 表示用法不对。
 
+`--fail-on-new <级别>` 要和 `--compare` 一起用，适合暂时到不了 75 分的项目。只要新增了这个级别或更严重的问题，**或者某一层以前有结果或分数、现在没有了**，就以退出码 1 结束，因为新问题可能就藏在没查到的地方。
+
 开始扫描前，会先删掉 `--output` 位置上一次的报告。不删的话，它会跟项目一起被扫；万一中途崩了，旧的“通过”还留在那里。
 
-还没有发布版本，请固定到某个提交：
+请固定到某个[发布版本](https://github.com/Gao2612/ai-sec-suite/releases)的提交：
 
 ```yaml
 - uses: Gao2612/ai-sec-suite@<commit-sha>
@@ -143,6 +165,26 @@ JSON 的字段见[英文说明](README.md#json)。
 ```
 
 Action 会打印报告，并把 JSON 写到 `ai-sec-suite.json`。
+
+在 PR 上这样写，就只拦这次改动自己带来的问题：
+
+```yaml
+- uses: actions/checkout@v4
+  with:
+    path: now
+- uses: actions/checkout@v4
+  with:
+    ref: ${{ github.base_ref }}
+    path: before
+- uses: Gao2612/ai-sec-suite@<commit-sha>
+  with:
+    target: now
+    compare: before
+    fail-on-new: high
+    fail-under: ""
+```
+
+不要拿仓库里存着的报告来对比：PR 可以把它和代码一起改掉。
 
 ### GitHub 代码扫描
 
