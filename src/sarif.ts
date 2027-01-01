@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { overlapsOf } from "./overlaps.js";
-import { elsewhere, printable, safeJson } from "./report.js";
+import { elsewhere, printable, safeJson, summaryOf } from "./report.js";
 import { titles } from "./score.js";
 import { kindOf } from "./target.js";
 import { SEVERITIES, type Finding, type LayerId, type LayerReport, type Severity, type SuiteReport } from "./types.js";
@@ -51,6 +51,9 @@ export function formatSarif(report: SuiteReport, context: SarifContext = { cwd: 
     return parts.length > 0 ? ` (${parts.join("; ")})` : "";
   };
 
+  const placeOf = (layer: LayerId, f: Finding) => JSON.stringify([layer, f.severity, f.rule, f.title, f.message, f.file, f.line]);
+  const added = report.comparison && new Set(report.comparison.added.map((f) => placeOf(f.layer, f)));
+
   return safeJson({
     $schema: "https://json.schemastore.org/sarif-2.1.0.json",
     version: "2.1.0",
@@ -82,6 +85,7 @@ export function formatSarif(report: SuiteReport, context: SarifContext = { cwd: 
           ruleId: finding.rule,
           ruleIndex: rules.get(finding.rule)?.index,
           level: LEVEL[finding.severity],
+          ...(added === undefined ? {} : { baselineState: added.has(placeOf(layer.id, finding)) ? "new" : "unchanged" }),
           message: { text: line(`${finding.title}${insideOf(report.target, layer, finding)}${alsoHere(finding)}: ${finding.message}${codeOf(report.target, layer, finding)}`) },
           locations: [{ physicalLocation: locate(report.target, layer, finding, context) }],
           properties: { severity: finding.severity, layer: layer.id }
@@ -99,7 +103,8 @@ function notifications(report: SuiteReport, found: number): object[] {
     const what = l.status === "error" ? "failed" : l.status === "ungraded" ? "has no score" : "was not tested";
     return [{ level, message: { text: line(`${l.title} ${what}: ${l.reason}`) } }, ...limits];
   });
-  notes.unshift({ level: "note", message: { text: line(report.verdictText) } });
+  const c = report.comparison;
+  notes.unshift({ level: "note", message: { text: line(report.verdictText) } }, ...(c === undefined ? [] : [summaryOf(c), ...c.notes].map((text) => ({ level: "note", message: { text: line(text) } }))));
   if (found > MAX_RESULTS) notes.push({ level: "warning", message: { text: `Only the ${MAX_RESULTS} most severe of ${found} findings are listed` } });
   return notes;
 }

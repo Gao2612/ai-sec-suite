@@ -1,0 +1,138 @@
+import fs from "node:fs";
+import { SEVERITIES, UsageError, type Change, type Comparison, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
+
+/** The layers that read the target. What the other two say depends on a program that answers differently each time. */
+const READS = new Set(["code", "supply", "config"]);
+const ran = (l: LayerReport): boolean => l.status !== "skipped" && l.status !== "error";
+
+/** A bundler puts a checksum into the name of a file, as in `chunk-15fec4a6.js`, and a source archive its version into the name of its folder. */
+const nameOf = (file = "") => file.replace(/(?<=[-._])(?:(?=\w*\d|\w*[a-z][A-Z]|\w*[A-Z]{2})\w{8}|(?=[a-f]*\d)[\da-f]{6,64})(?=\.)/g, "*").replace(/(?<=-)\d+(?:\.\w+)+(?=\/)/g, "*");
+/** The short names in minified code are others in every build. */
+const plain = (text: string) => text.replace(/(?<![\w$*])(?:[\w$]{1,3}|\*{3})(?![\w$*])/g, "_");
+const codeOf = ({ snippet = "" }: Finding) => (snippet.startsWith("…") || snippet.length > 200 ? plain(snippet).slice(0, 100) : snippet);
+
+/**
+ * What came up and what went away between two reports. A finding is the same
+ * when the same rule says the same about the same file and, where both reports
+ * hold the code, about the same line of code. Its line number may change.
+ */
+export function compareReports(before: SuiteReport, now: SuiteReport): Comparison {
+  const c: Comparison = {
+    target: before.resolved ?? before.target,
+    timestamp: before.timestamp,
+    verdict: before.verdict,
+    score: before.summary.score,
+    added: [],
+    gone: [],
+    unchanged: 0,
+    lost: [],
+    notes: []
+  };
+  for (const layer of now.layers) {
+    const old = before.layers.find((l) => l.id === layer.id && ran(l));
+    const named = (f: Finding): Change => ({ layer: layer.id, ...f });
+    if (!ran(layer)) {
+      if (old === undefined) continue;
+      // Left out on purpose, or a test that needs an adapter.
+      if (layer.status === "error" || (READS.has(layer.id) && layer.reason !== LEFT_OUT)) c.lost.push(layer.id);
+      c.notes.push(`${layer.title} gave no result this time, so nothing can be said about its earlier findings (${old.findings.length})`);
+      continue;
+    }
+    if (old === undefined) {
+      c.added.push(...layer.findings.map(named));
+      if (layer.findings.length > 0) c.notes.push(`${layer.title} gave no result then, so all that it finds counts as new`);
+      continue;
+    }
+    if (old.status === "graded" && layer.status === "ungraded") {
+      c.lost.push(layer.id);
+      c.notes.push(`${layer.title} had a score then and has none now: ${layer.reason}`);
+    }
+    if (old.toolVersion !== layer.toolVersion) c.notes.push(`${layer.tool} was ${old.toolVersion} then and is ${layer.toolVersion} now. Its rules may have changed, and not the target`);
+    const { added, gone } = difference(old.findings, layer.findings, READS.has(layer.id));
+    c.added.push(...added.map(named));
+    c.gone.push(...gone.map(named));
+    c.unchanged += layer.findings.length - added.length;
+  }
+  for (const list of [c.added, c.gone]) list.sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
+  return c;
+}
+
+/** The reason of a layer that the user did not ask for. */
+export const LEFT_OUT = "left out as asked";
+
+/** Why a gate should not open: something came up that is this severe or worse, or could hide in a layer that has no result any more. */
+export function whatIsNew({ added, lost }: Comparison, atLeast: Severity): string[] {
+  const count = added.filter((f) => SEVERITIES.indexOf(f.severity) <= SEVERITIES.indexOf(atLeast)).length;
+  return [
+    ...(count > 0 ? [`${count} new finding${count === 1 ? " is" : "s are"} ${atLeast}${atLeast === "critical" ? "" : " or worse"}`] : []),
+    ...(lost.length > 0 ? [`something new could hide in what was not read this time: ${lost.join(", ")}`] : [])
+  ];
+}
+
+function difference(before: Finding[], now: Finding[], byFile: boolean): Difference {
+  // `1.2.3 is 25 hours old` says the same the next day. What a benchmark says about a failed check holds the answer that it got.
+  const about = (f: Finding) => (byFile ? [f.severity, f.rule, f.title, f.file === undefined ? f.message.replace(/\d+/g, "#") : f.message.replace(/`[\w$]{1,3}`/g, "`_`")] : [f.severity, f.rule]);
+  const first = pairUp(before, now, (f) => JSON.stringify([...about(f), nameOf(f.file)]), matchPlaces);
+  if (![...first.added, ...first.gone].every((f) => f.snippet !== undefined)) return first;
+  // The same code in a file of the same name has only moved to another folder.
+  return pairUp(first.gone, first.added, (f) => JSON.stringify([...about(f), nameOf(f.file?.split("/").at(-1)).replace(/\.\w+$/, ""), codeOf(f)]), matchAny);
+}
+
+interface Difference {
+  added: Finding[];
+  gone: Finding[];
+}
+
+function pairUp(before: Finding[], now: Finding[], key: (f: Finding) => string, match: (before: Finding[], now: Finding[]) => Difference): Difference {
+  const groups = new Map<string, [Finding[], Finding[]]>();
+  [before, now].forEach((findings, side) => {
+    for (const f of findings) {
+      const group = groups.get(key(f)) ?? [[], []];
+      groups.set(key(f), group);
+      group[side].push(f);
+    }
+  });
+  const all = [...groups.values()].map((g) => match(...g));
+  return { added: all.flatMap((d) => d.added), gone: all.flatMap((d) => d.gone) };
+}
+
+const matchAny = (before: Finding[], now: Finding[]): Difference => ({ added: now.slice(before.length), gone: before.slice(now.length) });
+
+/** Findings that only differ in their place, or in the line of code there when both reports show it. */
+function matchPlaces(before: Finding[], now: Finding[]): Difference {
+  if ([...before, ...now].every((f) => f.snippet !== undefined)) return pairUp(before, now, codeOf, matchAny);
+  // Without the code only their number counts. What was put in moves the lines below it, and leaves those above.
+  const byLine = (a: Finding, b: Finding) => (a.line ?? 0) - (b.line ?? 0);
+  const [old, recent] = [[...before].sort(byLine), [...now].sort(byLine)];
+  const shared = Math.min(old.length, recent.length);
+  let same = 0;
+  while (same < shared && old[same].line === recent[same].line) same++;
+  return { added: recent.slice(same, recent.length - shared + same), gone: old.slice(same, old.length - shared + same) };
+}
+
+const LARGEST = 256 * 1024 * 1024;
+
+/** An earlier JSON report. Undefined when the file is something else, such as a configuration to read. Another tool may have cut or changed it. */
+export function readReport(file: string): SuiteReport | undefined {
+  if (!/\.json$/i.test(file) || fs.statSync(file, { throwIfNoEntry: false })?.isFile() !== true) return undefined;
+  const damaged = (why: string) => new UsageError(`Cannot compare with ${file}: ${why}`);
+  if (fs.statSync(file).size > LARGEST) throw damaged("it is too large");
+  const text = fs.readFileSync(file, "utf8");
+  const isOurs = /^\s*\{[^{}[\]]{0,300}"(?:tool|name)"\s*:\s*"ai-sec-suite"|^\s*\{\s*"\$schema"[^]{0,300}"name": "ai-sec-suite"/.test(text);
+  let report: Partial<SuiteReport> | null;
+  try {
+    report = JSON.parse(text) as Partial<SuiteReport> | null;
+  } catch {
+    if (isOurs) throw damaged("it is not complete");
+    return undefined;
+  }
+  if (!isOurs || report === null) return undefined;
+  if (report.tool !== "ai-sec-suite" || report.schemaVersion !== 1) throw damaged("only the JSON report of this version can be read, and no SARIF");
+  const isText = (...values: unknown[]) => values.every((v) => typeof v === "string");
+  const isFinding = (f: Finding | null) =>
+    f !== null && isText(f.rule, f.title, f.message, f.file ?? "", f.snippet ?? "") && SEVERITIES.includes(f.severity) && (f.line === undefined || typeof f.line === "number");
+  const isLayer = (l: LayerReport | null) => l !== null && isText(l.id, l.status, l.toolVersion ?? "") && Array.isArray(l.findings) && l.findings.every(isFinding);
+  const { score } = report.summary ?? {};
+  if (!isText(report.timestamp, report.verdict, report.target ?? "", report.resolved ?? "") || (score !== null && typeof score !== "number") || !Array.isArray(report.layers) || !report.layers.every(isLayer)) throw damaged("it is damaged");
+  return report as SuiteReport;
+}

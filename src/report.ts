@@ -1,9 +1,11 @@
 import { overlapsOf, type Sighting } from "./overlaps.js";
 import { titles } from "./score.js";
-import { SEVERITIES, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
+import { SEVERITIES, type Change, type Comparison, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
 
 /** Problems, not findings: one that comes back in twenty places must not push out the next. */
 const SHOWN_PER_LAYER = 5;
+/** New ones are what someone compares for. */
+const SHOWN_NEW = 10;
 /** Further places of one problem. */
 const SHOWN_PLACES = 3;
 /** Everything in a minified file is on one line. */
@@ -31,7 +33,8 @@ export function formatText(r: SuiteReport): string {
     r.verdictText,
     `Total: ${total}${cappedFrom === undefined ? "" : `, held down from ${cappedFrom} by the findings below`}`,
     "",
-    ...r.layers.map(layerLine)
+    ...r.layers.map(layerLine),
+    ...(r.comparison === undefined ? [] : comparisonLines(r.comparison))
   ];
   const { under, moved } = together(r.layers);
   for (const layer of r.layers.filter((l) => l.findings.length > 0 || l.notes.length > 0)) {
@@ -56,6 +59,27 @@ export function formatText(r: SuiteReport): string {
     for (const note of layer.notes) lines.push(`  Note: ${note}`);
   }
   return lines.map((l) => printable(l)).join("\n");
+}
+
+export function summaryOf(c: Comparison): string {
+  return `Compared with ${c.target ?? "the earlier report"}, read on ${c.timestamp.slice(0, 10)} (${c.verdict}, ${c.score === null ? "no total" : `${c.score}/100`}): ${c.added.length} new, ${c.gone.length} gone, ${c.unchanged} as before`;
+}
+
+function comparisonLines(c: Comparison): string[] {
+  const lines = ["", summaryOf(c)];
+  const list = (label: string, changes: Change[], most: number) => {
+    const problems = group(changes) as Change[][];
+    for (const [f, ...again] of problems.slice(0, most)) {
+      const places = [f, ...again].filter((p) => p.file !== undefined).slice(0, SHOWN_PLACES).map(placeOf);
+      const more = again.length + 1 - places.length;
+      lines.push(`  ${label} [${f.severity.toUpperCase()}] ${f.rule} ${f.title}${places.length === 0 ? "" : `  ${places.join(", ")}${more > 0 ? ` and ${more} more` : ""}`}`);
+    }
+    const rest = problems.slice(most).flat().length;
+    if (rest > 0) lines.push(`  and ${rest} more ${label.toLowerCase()}, all of them in the JSON report`);
+  };
+  list("New", c.added, SHOWN_NEW);
+  list("Gone", c.gone, SHOWN_PER_LAYER);
+  return [...lines, ...c.notes.map((note) => `  Note: ${note}`)];
 }
 
 function layerLine(l: LayerReport): string {

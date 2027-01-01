@@ -2,12 +2,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { readReport, whatIsNew } from "./compare.js";
 import { LAYERS } from "./layers.js";
 import { formatJson, formatText } from "./report.js";
 import { formatSarif, type SarifContext } from "./sarif.js";
 import { runSelfTest } from "./selfTest.js";
 import { runSuite } from "./suite.js";
-import { UsageError, type LayerId } from "./types.js";
+import { kindOf } from "./target.js";
+import { SEVERITIES, UsageError, type LayerId } from "./types.js";
 import { VERSION } from "./version.js";
 
 const HELP = `ai-sec-suite v${VERSION}
@@ -39,6 +41,10 @@ Options:
   --format <text|json|sarif>  Report format (default: text)
   --output <file>             Write the report to a file and still print it as text
   --fail-under <score>        Exit with 1 when the total is lower, or when there is no total
+  --compare <report|target>   Say what is new since an earlier JSON report, or since another target such
+                              as npm:<name>@<version in use>. Score and verdict stay as they are
+  --fail-on-new <severity>    With --compare: exit with 1 when a finding is new that is critical, high,
+                              medium or low, or worse, and when a layer has no result any more
   --timeout <seconds>         Time allowed per layer (default: 900)
   --tools-dir <folder>        Use built checkouts of the tools from this folder
   --self-test                 Run the whole chain on the bundled samples
@@ -64,6 +70,8 @@ function readArgs(argv: string[]) {
         format: { type: "string", default: "text" },
         output: { type: "string" },
         "fail-under": { type: "string" },
+        compare: { type: "string" },
+        "fail-on-new": { type: "string" },
         timeout: { type: "string" },
         "tools-dir": { type: "string" },
         "self-test": { type: "boolean" },
@@ -147,9 +155,12 @@ async function main(argv: string[]): Promise<number> {
   if (values["ingest-cmd"] !== undefined && values["ingest-adapter"] !== undefined) throw new UsageError("Use only one of --ingest-cmd and --ingest-adapter");
   if (values["agent-cmd"] !== undefined && values["agent-adapter"] !== undefined) throw new UsageError("Use only one of --agent-cmd and --agent-adapter");
   if (values["single-turn"] && values["agent-cmd"] === undefined && values["agent-adapter"] === undefined) throw new UsageError("--single-turn needs --agent-cmd or --agent-adapter");
+  const failOnNew = SEVERITIES.find((s) => s === values["fail-on-new"]);
+  if (values["fail-on-new"] !== undefined && failOnNew === undefined) throw new UsageError(`--fail-on-new takes ${SEVERITIES.join(", ")}, not "${values["fail-on-new"]}"`);
+  if (failOnNew !== undefined && values.compare === undefined) throw new UsageError("--fail-on-new needs --compare");
   const failUnder = wholeNumber("fail-under", values["fail-under"], 0, 100);
   const timeout = wholeNumber("timeout", values.timeout, 1, 86_400);
-  for (const name of ["ingest-cmd", "ingest-adapter", "agent-cmd", "agent-adapter", "output", "tools-dir"] as const) {
+  for (const name of ["ingest-cmd", "ingest-adapter", "agent-cmd", "agent-adapter", "output", "tools-dir", "compare"] as const) {
     if (values[name]?.trim() === "") throw new UsageError(`--${name} is empty`);
   }
 
@@ -159,9 +170,13 @@ async function main(argv: string[]): Promise<number> {
     return cases.every((c) => c.problems.length === 0) ? 0 : 1;
   }
 
+  // Before the last report is removed, which can be the same file.
+  const compare = values.compare === undefined ? undefined : (readReport(values.compare) ?? values.compare);
+  if (typeof compare === "string") kindOf(compare);
   if (output !== undefined) prepareOutput(output);
   const report = await runSuite({
     target: positionals[0],
+    compare,
     layers: readLayers(values.layers),
     exclude: values.exclude,
     ingestCmd: values["ingest-cmd"],
@@ -186,11 +201,13 @@ async function main(argv: string[]): Promise<number> {
     console.log(formatText(report));
     console.error(`Report written to ${output}`);
   }
-  if (failUnder === undefined) return 0;
   const { score } = report.summary;
-  if (score !== null && score >= failUnder) return 0;
-  console.error(score === null ? "Failing: there is no total to compare" : `Failing: the total is ${score}, below ${failUnder}`);
-  return 1;
+  const failures: string[] = [];
+  if (failUnder !== undefined && score === null) failures.push("there is no total to compare");
+  else if (failUnder !== undefined && (score as number) < failUnder) failures.push(`the total is ${score}, below ${failUnder}`);
+  if (failOnNew !== undefined && report.comparison !== undefined) failures.push(...whatIsNew(report.comparison, failOnNew));
+  for (const failure of failures) console.error(`Failing: ${failure}`);
+  return failures.length > 0 ? 1 : 0;
 }
 
 // Leaving through exit() also stops the tools that are still running.

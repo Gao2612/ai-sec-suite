@@ -88,6 +88,28 @@ export interface SuiteReport {
   layers: LayerReport[];
   /** Lines that more than one layer reports. All of these findings are also in `layers`. */
   overlaps: Overlap[];
+  /** Only with `compare`. It changes neither the score nor the verdict. */
+  comparison?: Comparison;
+}
+
+/** What is different from an earlier report, or from another version. */
+export interface Comparison {
+  target: string | null;
+  timestamp: string;
+  verdict: Verdict;
+  score: number | null;
+  /** Most severe first, like `gone`. */
+  added: Change[];
+  gone: Change[];
+  /** How many findings are in both. */
+  unchanged: number;
+  /** Layers that had a result or a score then and have none now. Something new could hide there. */
+  lost: LayerId[];
+  notes: string[];
+}
+
+export interface Change extends Finding {
+  layer: LayerId;
 }
 
 /** One line of the target, and what several layers report there. The most severe comes first. */
@@ -116,6 +138,8 @@ export interface SuiteOptions {
   toolsDir?: string;
   /** Show lines of code from a project or a file on this computer too. Without it, only those of published packages are shown. */
   showCode?: boolean;
+  /** An earlier report, or another target that is read as well, such as the version in use. */
+  compare?: string | SuiteReport;
   onLayer?: (title: string, tool: string) => void;
 }
 
