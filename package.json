@@ -1,6 +1,6 @@
 {
   "name": "ai-sec-suite",
-  "version": "0.2.9",
+  "version": "0.2.10",
   "description": "One command, one report: runs five defensive scanners over an AI project, an MCP server or a package, and says whether anything stands in the way of using it.",
   "type": "module",
   "bin": {
