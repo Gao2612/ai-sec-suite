@@ -129,7 +129,7 @@ The two benchmarks have no severities of their own. The suite counts each failed
 ```jsonc
 {
   "tool": "ai-sec-suite",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "schemaVersion": 1,
   "target": "/path/to/project",
   "resolved": "npm:name@1.2.3",     // only for a published package: the version that was read
