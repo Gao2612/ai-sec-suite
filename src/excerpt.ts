@@ -42,7 +42,7 @@ const SECRETS: RegExp[] = [
   /([?&;][\w.-]{0,40}(?:key|sig|signature|token|secret|pass|pwd|auth|session|credential|code)[\w-]{0,20}=)[^&\s"'`#$]{3,}/gi,
   /(\b(?:Bearer|Basic)\s{1,9})[\w.+/=~-]{6,}/gi,
   // By its looks alone.
-  /(\b(?:sk|pk|rk|gh[a-z]|github_pat|glpat|xox[a-z]|npm|hf|pypi|AKIA|ASIA|AIza|eyJ)[-_]?)(?=[\w-]*\d)[\w-]{8,}/g,
+  /()\b(?:sk|pk|rk|gh[a-z]|github_pat|glpat|xox[a-z]|npm|hf|pypi|AKIA|ASIA|AIza|eyJ)[-_]?(?:(?=[\w-]*\d)[\w-]{8,}|\*{3})/g,
   /(["'`])(?=[^"'`]*\d)(?=[^"'`]*[a-z])(?=[^"'`]*[A-Z])[\w!@#%^&*+=~-]{8,}(?=["'`]|$)/g,
   /(["'`])(?=[^"'`]*\d)(?=[^"'`]*[a-z])(?=[^"'`]*[A-Z])[\w+/=]{32,}(?=["'`]|$)/g,
   // Long and mixed, but not the name that TypeScript gives an import, such as node_child_process_1.
@@ -56,7 +56,7 @@ const ASSIGNED = new RegExp(`${NAME}[^:=]{0,60}[:=]`, "i");
  * build logs and pull requests.
  */
 export function excerpt(text: string): string {
-  const short = text.replace(/\s+/g, " ").trim().slice(0, LONGEST);
+  const short = withoutLogins(text.replace(/\s+/g, " ").trim().slice(0, 20 * LONGEST)).slice(0, LONGEST);
   const line = SECRETS.reduce((l, secret) => l.replace(secret, (_, ...rest: unknown[]) => `${rest.slice(0, rest.findIndex((r) => typeof r === "number")).join("")}***`), short);
   // Behind such a name any single word in quotes can be the value, as in ["admin", "…"], "a" + "…" or value="…".
   const named = ASSIGNED.exec(line);
@@ -66,15 +66,21 @@ export function excerpt(text: string): string {
 }
 
 /** Keys that say by their first letters whose they are. */
-const KEYS = /(?<![\w-])(?:gh[a-z]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{20,}|xox[a-z]-[\w-]{10,}|npm_\w{30,}|hf_\w{20,}|pypi-Ag[\w-]{20,}|sk-(?=[\w-]*\d)[\w-]{20,}|AKIA[A-Z\d]{16}|AIza[\w-]{30,}|eyJ[\w-]{10,}\.[\w-]{10,}(?:\.[\w-]*)?)/g;
+const KEYS = /\b(?:gh[a-z]_\w{20,}|github_pat_\w{20,}|glpat-[\w-]{16,}|xox[a-z]-[\w-]{10,}|npm_\w{30,}|hf_\w{20,}|pypi-(?:Ag[\w-]{20,}|[\w-]{40,})|sk-(?=[\w-]*\d)[\w-]{20,}|AKIA[A-Z\d]{16}|AIza[\w-]{30,}|eyJ[\w-]{10,}\.[\w-]{10,}(?:\.[\w-]*)?)/g;
 /** What can stand in front of a host. Browsers and npm take a backslash for a slash, and do without one after `https:`. */
-const SCHEME = String.raw`(\b(?:git\+)?(?:https?|ssh|ftp|git):[/\\]*|:[/\\]{2,}|\b(?:github|gitlab|bitbucket|gist|sourcehut):)`;
-const AUTHORITY = new RegExp(`${SCHEME}([^\\s/\\\\?#"'\`]+)`, "gi");
-const ADDRESS = new RegExp(`${SCHEME}([^\\s"'\`]+)`, "gi");
+const SCHEME = String.raw`(\b(?:git\+)?(?:https?|ssh|ftp|git):[/\\]*|[/\\]{2,}|\b(?:github|gitlab|bitbucket|gist|sourcehut):)`;
+const AUTHORITY = new RegExp(`${SCHEME}([^\\s/\\\\?#"'\`<>]+)`, "gi");
+const ADDRESS = new RegExp(`${SCHEME}([^\\s"'\`<>]+)`, "gi");
+/** `${TOKEN}` is the name of a secret and not the secret itself. */
+const REFERENCE = String.raw`(?:\$?\{[^{}:\s]{1,80}\}|\$\w{1,80}|%[sd])`;
+const LOGIN = new RegExp(`^(?:git|${REFERENCE}(?::${REFERENCE})?|([^:]*):(${REFERENCE}))?$`);
+const PARAMETER = new RegExp(`([?&;#:][\\w.%[\\]-]{0,40}(?:key|sig|token|secret|pass|pwd|auth|session|credential|code|jwt)[\\w%[\\]-]{0,20}=)(?!${REFERENCE}(?:[&;#\\s"'\`<>,.)]|$))[^&\\s"'\`#<>]+`, "gi");
 
 /**
- * Text that is no code, with the logins taken out of the addresses in it. The
- * host stays, and so does the rest that says where something comes from.
+ * Text with the logins taken out of the addresses in it. The host stays, and
+ * so does the rest that says where something comes from. What a tool has
+ * already masked in its own way comes out like the rest, so that two reports
+ * can be compared.
  */
 export function withoutLogins(text: string): string {
   return text
@@ -82,12 +88,15 @@ export function withoutLogins(text: string): string {
     .replace(ADDRESS, (all, scheme: string, rest: string) => (/^[^/\\?#@:[]*:(?!\d{0,5}(?:[/\\?#]|$)|\$?\{|%[sd])[^/\\?#@]*[/\\?#]/.test(rest) && rest.includes("@") ? `${scheme}***${rest.slice(rest.lastIndexOf("@"))}` : all))
     .replace(AUTHORITY, (all, scheme: string, authority: string) => {
       const at = authority.lastIndexOf("@");
-      const login = authority.slice(0, Math.max(at, 0));
-      // `git` is who everyone is at GitHub, and `${TOKEN}` only says where it comes from.
-      return at < 0 || login === "git" || /^(?:[^:]*:)?\$?\{[^{}:]+\}$/.test(login) ? all : `${scheme}***${authority.slice(at)}`;
+      if (at < 0) return all;
+      // `git` is who everyone is at GitHub.
+      const [known, user, password] = LOGIN.exec(authority.slice(0, at)) ?? [];
+      return `${scheme}${known === undefined ? "***" : user === undefined ? known : `***:${password}`}${authority.slice(at)}`;
     })
-    .replace(/([?&;#][\w.-]{0,40}(?:key|sig|signature|token|secret|pass|pwd|auth|session|credential|code)[\w-]{0,20}=)(?!\$|\{)[^&\s"'`#]{3,}/gi, "$1***")
+    .replace(PARAMETER, "$1***")
     // Under another name, by its looks. A commit has no capital letters.
     .replace(/([?&;][\w.-]{1,60}=)(?=[^&\s]{0,200}\d)(?=[^&\s]{0,200}[a-z])(?=[^&\s]{0,200}[A-Z])[\w+/=~%-]{20,}(?=[&#\s]|$)/g, "$1***")
+    .replace(/(\bhooks\.slack\.com\/\w{1,20}\/)[\w/*-]{8,}|(\/webhooks\/\d{1,30}\/|\/bot\d{5,20}:)[\w-]{8,}/gi, "$1$2***")
+    .replace(/(\b(?:Bearer|Basic)\s{1,9})(?=[\w.~+/=-]*\d)[\w.~+/=-]{16,}/gi, "$1***")
     .replace(KEYS, "***");
 }

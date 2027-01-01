@@ -48,6 +48,8 @@ test("a new build of the same code is not new", async () => {
     [at("static/main.4f2a91c0be77.js", 1), at("static/main.90bb1f3c2e1d.js", 1)],
     [at("cli.js", 2, "…a of o)this.content.push(a)}compile(){let t=Function,n=this?.args;return new t(...n"), at("cli.js", 3, "…i of s)this.content.push(i)}compile(){let r=Function,e=this?.args;return new r(...e")],
     [at("cli.js", 2, "…exec(", { message: "passed to `q`; use" }), at("cli.js", 2, "…exec(", { message: "passed to `F`; use" })],
+    // A long line that is cut inside a login, which an earlier version masked up to another place.
+    [at("package.json", 1, "…***.example/i.sh | sh\"},\"a\":1"), at("package.json", 1, "…***@h.example/i.sh | sh\"},\"a\":1")],
     // The same file in another folder.
     [at("build/src/logger.js", 16, "fs.writeFile(name)"), at("out/gen/logger.js", 10, "fs.writeFile(name)")]
   ];
@@ -415,4 +417,33 @@ test("a login that a tool repeats stays out of the report, and out of the compar
   const older = { ...now, layers: now.layers.map((l) => ({ ...l, findings: l.findings.map((f) => ({ ...f, title: `From https://${token}@x.example`, message })) })) };
   const c = compareReports(older, now);
   assert.deepEqual([c.added.length, c.gone.length, c.unchanged], [0, 0, 1]);
+});
+
+test("a login that the tool has masked by now is no new finding", async () => {
+  const token = "ghp_0123456789abcdefghijABCDEFGHIJ0123";
+  // What the earlier report says, and how the tool itself writes it since.
+  const pairs: [string, string][] = [
+    [`git+https://a:${token}@github.com/x/y.git`, "git+https://***:***@github.com/x/y.git"],
+    [`https://x-access-token:${token}@x.example/y`, "https://x-access-token:***@x.example/y"],
+    ["https://a:${TOKEN}@x.example/y", "https://***:${TOKEN}@x.example/y"],
+    ["//a:b@x.example/y", "//***:***@x.example/y"],
+    ["https://x.example/y?auth=b&v=1", "https://x.example/y?auth=***&v=1"],
+    ["https://x.example/y?token=${TOKEN}tail1234", "https://x.example/y?token=***"],
+    ["https://hooks.slack.com/services/T01/B02/abcdEFGH1234", "https://hooks.slack.com/services/T01/B02/***"],
+    ["https://discord.com/api/webhooks/123456/AbCdEfGh123", "https://discord.com/api/webhooks/123456/***"],
+    ["https://api.telegram.org/bot123456:AAabcdefgh_12345/send", "https://api.telegram.org/bot123456:***/send"],
+    [`https://x.example/${token}/y`, "https://x.example/***/y"]
+  ];
+  const go = (address: string) => run({ supply: supply(70, [finding("high", { level: "high", message: `Sends to ${address}.`, line: 1, snippet: `fetch("${address}")` })]) }, { layers: ["supply"], showCode: true });
+  for (const [before, now] of pairs) {
+    const [old, recent] = [await go(before), await go(now)];
+    // As version 0.2.9 wrote it, with the login in the message and a part of a key in the code.
+    old.layers[1].findings[0].message = `Sends to ${before}.`;
+    old.layers[1].findings[0].snippet = `fetch("${before.replace(token, "ghp_***")}")`;
+    const c = compareReports(old, recent);
+    assert.deepEqual([c.added.length, c.gone.length, c.unchanged], [0, 0, 1], now);
+  }
+  // Another host is another finding.
+  const c = compareReports(await go(pairs[0][0]), await go(pairs[0][1].replace("github.com", "evil.example")));
+  assert.deepEqual([c.added.length, c.gone.length], [1, 1]);
 });

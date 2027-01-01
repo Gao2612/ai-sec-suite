@@ -146,7 +146,7 @@ test("a report shows the line of code once, and never what hides in it", async (
   const text = formatText(r);
   assert.equal(text.match(/^ {6}> execSync\(cmd\)$/gm)?.length, 1);
   assert.match(text, /^ {6}> exec\("\\u\{1b\}\[2J\\u\{202e\}" \+ `\$\{a\}`\) ::error::x$/m);
-  assert.match(text, /^ {6}> send\("sk-\*\*\*"\)$/m);
+  assert.match(text, /^ {6}> send\("\*\*\*"\)$/m);
   assert.deepEqual(layer(r, "code").findings.map((f) => f.snippet !== undefined), [true, true, true, false]);
   for (const out of [text, formatJson(r), formatSarif(r)]) assert.ok(!out.includes(KEY) && !/[\u001b\u202e]/.test(out));
 });

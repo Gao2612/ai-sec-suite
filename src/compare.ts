@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { markOf } from "./aside.js";
-import { withoutLogins } from "./excerpt.js";
+import { excerpt, withoutLogins } from "./excerpt.js";
 import { SEVERITIES, UsageError, type Change, type Comparison, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
 
 /** The layers that read the target. What the other two say depends on a program that answers differently each time. */
@@ -11,7 +11,9 @@ const ran = (l: LayerReport): boolean => l.status !== "skipped" && l.status !== 
 const nameOf = (file = "") => file.replace(/(?<=[-._])(?:(?=\w*\d|\w*[a-z][A-Z]|\w*[A-Z]{2})\w{8}|(?=[a-f]*\d)[\da-f]{6,64})(?=\.)/g, "*").replace(/(?<=-)\d+(?:\.\w+)+(?=\/)/g, "*");
 /** The short names in minified code are others in every build. */
 const plain = (text: string) => text.replace(/(?<![\w$*])(?:[\w$]{1,3}|\*{3})(?![\w$*])/g, "_");
-const codeOf = ({ snippet = "" }: Finding) => (snippet.startsWith("…") || snippet.length > 200 ? plain(snippet).slice(0, 100) : snippet);
+/** A piece of a long line can begin inside a login, and how much of it was masked there depends on the version of the tool. */
+const begin = (snippet: string) => snippet.replace(/^…[\w.@/:?=&%+~#-]*\*{3}[\w.@/:?=&%+~#*-]*/, "…");
+const codeOf = ({ snippet = "" }: Finding) => (snippet.startsWith("…") || snippet.length > 200 ? plain(begin(snippet)).slice(0, 100) : snippet);
 
 /**
  * What came up and what went away between two reports. A finding is the same
@@ -78,7 +80,7 @@ export function compareReports(earlier: SuiteReport, now: SuiteReport): Comparis
 }
 
 /** A finding, and what a package installs, fit to be shown. */
-export const maskedFinding = (f: Finding): Finding => ({ ...f, title: withoutLogins(f.title), message: withoutLogins(f.message) });
+export const maskedFinding = (f: Finding): Finding => ({ ...f, title: withoutLogins(f.title), message: withoutLogins(f.message), ...(f.snippet === undefined ? {} : { snippet: excerpt(f.snippet) }) });
 export const masked = (dependencies: Record<string, string>) => Object.fromEntries(Object.entries(dependencies).map(([name, wanted]) => [name, withoutLogins(wanted)]));
 
 /** The dependencies that are not in the other list. One that comes from elsewhere than the registry has to be there just like that. */
