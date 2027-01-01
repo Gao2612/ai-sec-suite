@@ -51,6 +51,14 @@ inputs:
     description: "Fail when the total is lower, or when there is no total. Empty never fails"
     required: false
     default: "75"
+  compare:
+    description: "An earlier JSON report, or another target such as a checkout of the main branch, to say what is new since then"
+    required: false
+    default: ""
+  fail-on-new:
+    description: "With compare: fail when a finding is new that is critical, high, medium or low, or worse. Set fail-under to an empty text to fail on nothing else"
+    required: false
+    default: ""
   timeout:
     description: "Seconds allowed per layer"
     required: false
@@ -85,5 +93,7 @@ runs:
         INPUT_FORMAT: ${{ inputs.format }}
         INPUT_OUTPUT: ${{ inputs.output }}
         INPUT_FAIL_UNDER: ${{ inputs.fail-under }}
+        INPUT_COMPARE: ${{ inputs.compare }}
+        INPUT_FAIL_ON_NEW: ${{ inputs.fail-on-new }}
         INPUT_TIMEOUT: ${{ inputs.timeout }}
       run: bash "$GITHUB_ACTION_PATH/scripts/run-action.sh"
