@@ -57,7 +57,7 @@
     "local-ai-ingestion-bench": "github:Gao2612/local-ai-ingestion-bench#b6ad6949d9a2746685e32e6c0cd1714e9764406b",
     "mcp-config-audit": "github:Gao2612/mcp-config-audit#18c308f3d17ac790e2cbcbfacd6f26298ce4f859",
     "mcp-desktop-guard": "github:Gao2612/mcp-desktop-guard#41ec9558ea436595932acbe09485818c45478ecb",
-    "mcp-supply-audit": "github:Gao2612/mcp-supply-audit#e8d4012a24fd60dcc2ef2ee6b4cf7c535bbcf817"
+    "mcp-supply-audit": "github:Gao2612/mcp-supply-audit#7f39442cc3a417575b4765edf5e8d4b863ea278b"
   },
   "bundleDependencies": [
     "agent-injection-redteam",
