@@ -43,10 +43,11 @@ Options:
   --fail-under <score>        Exit with 1 when the total is lower, or when there is no total
   --compare <report|target>   Say what is new since an earlier JSON report, or since another target such
                               as npm:<name>@<version in use>. Score and verdict stay as they are. The new
-                              dependencies of a published package are read as well
+                              dependencies of a published package are read as well, and so is what is new or
+                              updated in the lockfiles of a project
   --fail-on-new <severity>    With --compare: exit with 1 when a finding is new that is critical, high,
                               medium or low, or worse, also in a new dependency, and when a layer failed or
-                              lost its result or a new dependency could not be read in full
+                              lost its result, or a new dependency or a lockfile could not be read in full
   --timeout <seconds>         Time allowed per layer (default: 900)
   --tools-dir <folder>        Use built checkouts of the tools from this folder
   --self-test                 Run the whole chain on the bundled samples

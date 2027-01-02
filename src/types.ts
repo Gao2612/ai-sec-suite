@@ -75,6 +75,8 @@ export interface SuiteReport {
   resolved?: string;
   /** What a package installs along with it, and with which version. The score says nothing about these. */
   dependencies?: Record<string, string>;
+  /** What the lockfiles of a folder install. */
+  locked?: LockedPackages;
   timestamp: string;
   verdict: Verdict;
   /** The verdict in a sentence, with its reason. */
@@ -112,9 +114,25 @@ export interface Comparison {
     /** What the supply chain tool says about the added ones. Only for a published package, and not when that layer was left out. */
     read?: DependencyReport[];
   };
+  /** What the lockfiles of a folder install now and did not then, or the other way round. Only when both reports say so. */
+  packages?: {
+    added: string[];
+    gone: string[];
+    /** Lockfiles that are not read now, and were then, or were not there. */
+    notRead: Record<string, string>;
+    /** What the supply chain tool says about the added ones, not when that layer was left out. */
+    read?: DependencyReport[];
+  };
   /** Layers that failed, or that had a result or a score then and have none now. Something new could hide there. */
   lost: LayerId[];
   notes: string[];
+}
+
+export interface LockedPackages {
+  /** Each as `npm:name@1.2.3` or `pypi:name==1.2.3`. One that is not from npm or PyPI itself ends in ` from <address>`, or ` from ?` when that is not known. */
+  packages: string[];
+  /** Lockfiles that were not read, each with the reason. */
+  notRead: Record<string, string>;
 }
 
 /** A new dependency. Its findings count for `--fail-on-new`, and never for the score and verdict of the target. */
@@ -128,8 +146,12 @@ export interface DependencyReport {
   status: "graded" | "ungraded" | "empty" | "error";
   score: number | null;
   reason?: string;
-  /** Most severe first. */
+  /** Most severe first. For an update, only those that the version before did not have. */
   findings: Finding[];
+  /** For an update in a lockfile: the version before, as in `npm:name@1.2.2`. */
+  replaces?: string;
+  /** The version before had no score either, so this one brings nothing new to hide in. */
+  unreadBefore?: boolean;
 }
 
 export interface Change extends Finding {

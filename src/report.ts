@@ -1,3 +1,4 @@
+import { MOST_LOCKED, partsOf, TOO_MANY } from "./lockfiles.js";
 import { overlapsOf, type Sighting } from "./overlaps.js";
 import { countBySeverity, gradeOf, titles } from "./score.js";
 import { SEVERITIES, type Change, type Comparison, type DependencyReport, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
@@ -67,8 +68,9 @@ export function summaryOf(c: Comparison): string {
 }
 
 /** What the package installs now, and did not then: a line for each, and what to do about it. */
-export function newDependencies({ dependencies, target }: Comparison): string[] {
+export function newDependencies({ dependencies, packages, target }: Comparison): string[] {
   const added = Object.entries(dependencies?.added ?? {});
+  if (packages !== undefined) return packageLines(packages);
   if (added.length === 0) return [];
   if (dependencies?.read !== undefined) return readLines(dependencies.read);
   const from = /^pypi:|\.whl$|\.tar\.gz$/.test(target ?? "") ? "pypi" : "npm";
@@ -79,9 +81,43 @@ export function newDependencies({ dependencies, target }: Comparison): string[] 
   ];
 }
 
+/** What came into the lockfiles of a project. Most of it is clean, and then its name is enough. */
+function packageLines({ added, notRead, read }: NonNullable<Comparison["packages"]>): string[] {
+  const files = Object.entries(notRead).slice(0, SHOWN_NEW).map(([file, reason]) => `NOT READ: ${printable(file, SHOWN_DEPENDENCY)}, ${reason}. A new package in it goes unnoticed`);
+  if (added.length === 0) return files;
+  const list = (names: string[]) => `${names.slice(0, SHOWN_NEW).join(", ")}${names.length > SHOWN_NEW ? `, and ${names.length - SHOWN_NEW} more in the JSON report` : ""}`;
+  const isNew = `The lockfiles bring in ${added.length} ${added.length === 1 ? "package" : "packages"} that ${added.length === 1 ? "was" : "were"} not there then, or in another version`;
+  if (read === undefined) return [...files, `${isNew}. ${added.length === 1 ? "Its" : "Their"} code was not read: ${list(added.map((p) => printable(p, SHOWN_DEPENDENCY)))}`];
+  const isQuiet = (d: DependencyReport) => (d.status === "graded" || d.status === "empty" || d.unreadBefore === true) && d.findings.every((f) => f.severity === "low");
+  const left = read.filter((d) => d.reason === TOO_MANY);
+  // A program that is made for twenty systems comes as twenty packages, and each holds one compiled file.
+  const isCompiled = (d: DependencyReport) => d.status === "ungraded" && !isQuiet(d) && d.findings.every((f) => f.severity === "low");
+  const compiled = read.filter(isCompiled);
+  const partly = compiled.length > SHOWN_PLACES ? compiled : [];
+  const loud = read.filter((d) => !isQuiet(d) && d.reason !== TOO_MANY && !(partly.length > 0 && isCompiled(d))).sort((a, b) => worst(a) - worst(b));
+  const quiet = read.filter(isQuiet);
+  return [
+    ...files,
+    `${isNew}. ${added.length === 1 ? "It counts" : "They count"} neither for the score nor for the verdict`,
+    ...loud.slice(0, SHOWN_NEW).flatMap((d) => {
+      const before = d.replaces === undefined ? "" : `, ${partsOf(d.replaces).version} before`;
+      const found = d.findings.length === 0 ? "" : `${counts(countBySeverity(d.findings))}${d.replaces === undefined ? "" : " that it did not have then"}`;
+      const result = d.status === "error" ? `NOT READ: ${d.reason}` : [found, ...(d.status === "ungraded" ? [`no score: ${d.reason}`] : [])].filter((part) => part !== "").join("; ");
+      return [`${d.replaces === undefined ? "New" : "Updated"} package ${printable(`${d.name} ${d.wanted}`.trim(), SHOWN_DEPENDENCY)}${before}: ${result}`, ...severest(d)];
+    }),
+    ...(loud.length > SHOWN_NEW ? [`and ${loud.length - SHOWN_NEW} more packages with findings or not read, all of them in the JSON report`] : []),
+    ...(partly.length > 0 ? [`NOT READ IN FULL: ${partly.length} more, and nothing above low in the rest of them. The JSON report says what was left out: ${list(partly.map((d) => printable(`${d.name} ${d.wanted}`, SHOWN_DEPENDENCY)))}`] : []),
+    ...(left.length > 0 ? [`NOT READ: ${left.length} more, since only the first ${MOST_LOCKED} are read: ${list(left.map((d) => printable(`${d.name} ${d.wanted}`, SHOWN_DEPENDENCY)))}`] : []),
+    ...(quiet.length > 0 ? [`Nothing new above low in ${loud.length + left.length + partly.length > 0 ? `the other ${quiet.length === 1 ? "one" : quiet.length}` : quiet.length === 1 ? "it" : "them"}: ${list(quiet.map((d) => printable(`${d.name} ${d.wanted}`, SHOWN_DEPENDENCY)))}`] : []),
+    ...(quiet.some((d) => d.unreadBefore) ? [`${quiet.filter((d) => d.unreadBefore).length} of these could not be read in full, like the version before: ${list(quiet.filter((d) => d.unreadBefore).map((d) => d.name))}`] : [])
+  ];
+}
+
+const worst = (d: DependencyReport) => (d.findings.length > 0 ? SEVERITIES.indexOf(d.findings[0].severity) : SEVERITIES.length) + (d.status === "error" || d.status === "ungraded" ? 0 : 0.5);
+const severest = (d: DependencyReport) => d.findings.filter((f) => f.severity !== "low").slice(0, SHOWN_PLACES).map((f) => `  [${f.severity.toUpperCase()}] ${f.rule} ${f.title}${f.file === undefined ? "" : `  ${placeOf(f)}`}`);
+
 /** Those with something to say come first, since a long list is cut. */
 function readLines(read: DependencyReport[]): string[] {
-  const worst = (d: DependencyReport) => (d.findings.length > 0 ? SEVERITIES.indexOf(d.findings[0].severity) : SEVERITIES.length) + (d.status === "error" || d.status === "ungraded" ? 0 : 0.5);
   const sorted = [...read].sort((a, b) => worst(a) - worst(b));
   const lines = sorted.slice(0, SHOWN_NEW).flatMap((d) => {
     const found = counts(countBySeverity(d.findings));
@@ -97,7 +133,7 @@ function readLines(read: DependencyReport[]): string[] {
     const which = read === undefined ? "" : `, read in version ${read.slice(version?.length ?? 0)}`;
     return [
       `New dependency ${printable(`${d.name} ${d.wanted}`.trim(), SHOWN_DEPENDENCY)}${which}: ${result}`,
-      ...d.findings.filter((f) => f.severity !== "low").slice(0, SHOWN_PLACES).map((f) => `  [${f.severity.toUpperCase()}] ${f.rule} ${f.title}${f.file === undefined ? "" : `  ${placeOf(f)}`}`)
+      ...severest(d)
     ];
   });
   return [

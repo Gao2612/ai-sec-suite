@@ -129,11 +129,15 @@ The two benchmarks have no severities of their own. The suite counts each failed
 ```jsonc
 {
   "tool": "ai-sec-suite",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "schemaVersion": 1,
   "target": "/path/to/project",
   "resolved": "npm:name@1.2.3",     // only for a published package: the version that was read
   "dependencies": { "name": "^1.0.0" },  // what a package installs along with it; absent when that is not known
+  "locked": {                       // only for a folder: what its lockfiles install
+    "packages": ["npm:name@1.0.0", "pypi:name==1.0 from https://example.com/simple"],
+    "notRead": { "pnpm-lock.yaml": "this kind of lockfile is not read" }
+  },
   "timestamp": "2026-01-01T00:00:00.000Z",
   "verdict": "do-not-use",          // ok, review, do-not-use, incomplete
   "verdictText": "Do not use this until …",
@@ -178,6 +182,12 @@ The two benchmarks have no severities of their own. The suite counts each failed
       "gone": {},
       "read": []                    // the new ones of a published package: version read, score and findings
     },
+    "packages": {                   // the same for the lockfiles of two folders
+      "added": ["npm:name@1.0.1"],
+      "gone": ["npm:name@1.0.0"],
+      "notRead": {},
+      "read": []                    // "replaces" is the version before, and findings that it had as well are left out
+    },
     "lost": [],                     // layers that failed, or have lost their result or score
     "notes": []
   }
@@ -201,14 +211,17 @@ It also takes an earlier JSON report of the suite, which is the only way to comp
 
 - **The same finding** is one where the same rule says the same about the same file and the same line of code. Its line number may change, and so may the names that a bundler makes up for files and variables. Code that moved to a file of the same name in another folder counts as before, unless it came out of the tests or examples. A line that was rewritten counts as new.
 - **A report on a folder or a file holds no code**, unless it was made with `--show-code`. Against such a report only the number of equal findings in each file counts, so one that is fixed while another of the same kind comes up in the same file goes unnoticed. Comparing with another folder does not have this gap.
-- **New dependencies** of a package are named, and so is one that now comes from a Git address, a link or a package of another name. An update can look clean because everything that is wrong with it is in a package that it pulls in. That is how `event-stream` was attacked in 2018. So when the target is a package on npm or PyPI, the `supply` layer reads each of them, up to 40, in the version that npm or pip would install now. What it finds counts for `--fail-on-new`, but not for the score and the verdict, which are about the target. What they install in turn is not read. For an archive on your computer the new ones are only named, since a name that is looked up could be a private one. For a folder or an MCP bundle nothing is listed.
+- **New dependencies** of a package are named, and so is one that now comes from a Git address, a link or a package of another name. An update can look clean because everything that is wrong with it is in a package that it pulls in. That is how `event-stream` was attacked in 2018. So when the target is a package on npm or PyPI, the `supply` layer reads each of them, up to 40, in the version that npm or pip would install now. What it finds counts for `--fail-on-new`, but not for the score and the verdict, which are about the target. What they install in turn is not read. For an archive on your computer the new ones are only named, since a name that is looked up could be a private one. For an MCP bundle nothing is listed.
+- **The lockfiles of a project** say exactly what a change installs, and a small change can bring in code from people nobody has looked at. When both sides are folders, the `supply` layer reads each package that is new or has another version, up to 200, in `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` (Yarn 1), `uv.lock` and `poetry.lock`. For an update, only what the version before did not have counts as new. As above, it counts for `--fail-on-new` and not for the score. The JSON report of a folder lists its packages by name, so that a later run can be compared with it.
+  - Names are sent to npm or PyPI only when the lockfile says that the package comes from there. A package from a registry of your own, from Git or from another address is named and counts as not read. So does one whose address is that of another package: a lockfile can say `tidy` and fetch `evil`.
+  - `pnpm-lock.yaml`, `bun.lock` and the lockfiles of later Yarn versions do not say where packages come from. They are not read, and a note says so. A `requirements.txt` or a `package.json` without a lockfile is not looked at either.
 - **A layer that has no result any more** is listed, and its findings are not taken for fixed. When a layer could not read everything, neither then nor now, a note says what was left out.
 
 ## As a gate
 
 `--fail-under <score>` exits with 1 when the total is lower **or when there is no total**. 75 lets through exactly the runs with the verdict `ok`, 40 stops exactly those with `do-not-use`. Exit code 2 means wrong usage.
 
-`--fail-on-new <severity>` goes with `--compare` and is for a project that cannot get to 75 yet. It exits with 1 when a finding is new that is this severe or worse, **or when a layer failed, or has lost the result or the score that it had then, or when a new dependency could not be read in full**, because something new could hide there. One with compiled files counts as not read in full.
+`--fail-on-new <severity>` goes with `--compare` and is for a project that cannot get to 75 yet. It exits with 1 when a finding is new that is this severe or worse, **or when a layer failed, or has lost the result or the score that it had then, or when a new dependency or a lockfile could not be read in full**, because something new could hide there. One with compiled files counts as not read in full, unless the version before it had some too.
 
 A report from the last run is removed from `--output` before the scan. It would be scanned along with the project, and after a crash an old pass would still lie there.
 
@@ -289,7 +302,7 @@ Runs the whole chain on four sample sets, one for each verdict. See [`samples/`]
 - **It is as good as its tools.** A false alarm in one of them can turn the verdict to `do-not-use`. Read the finding before you act on it.
 - **`ok` is not proof.** It means that the layers that ran found nothing.
 - **Links out of the project are not followed.** Code behind one is not read, so there is no score for that layer.
-- **Dependencies are not followed.** Only with `--compare` are the new ones read. Audit any other with `npm:<name>`.
+- **Dependencies are not followed.** Only with `--compare` are the new and the updated ones read. Audit any other with `npm:<name>`.
 - **Bundled code in a package is hard to judge.** Findings of the `code` layer can come from a library that was bundled into `dist/`. From PyPI, `code` and `config` read the wheel only, or the source archive when there is no wheel; `supply` always reads both.
 - **The same problem can count twice**, for example an open port that both `code` and `config` report.
 - `--exclude` is handed on as it is, and the tools read patterns differently. A plain path works in all three.

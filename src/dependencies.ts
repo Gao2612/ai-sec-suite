@@ -1,8 +1,9 @@
 import os from "node:os";
-import { maskedFinding } from "./compare.js";
+import { difference, maskedFinding } from "./compare.js";
 import { withoutLogins } from "./excerpt.js";
 import { inTurn } from "./inTurn.js";
 import { LAYERS, type Layer } from "./layers.js";
+import { MOST_LOCKED, partsOf, TOO_MANY, UNKNOWN } from "./lockfiles.js";
 import { runTool } from "./runTool.js";
 import { mostSevereFirst } from "./score.js";
 import type { DependencyReport, SuiteOptions, ToolOutcome } from "./types.js";
@@ -17,48 +18,88 @@ const LARGEST_LIST = 150 * 1024 * 1024;
 type Registry = "npm" | "pypi";
 type Limits = { toolsDir?: string; timeoutMs: number; onLayer?: SuiteOptions["onLayer"] };
 
-/**
- * Reads what a package installs since the other version, each in the version
- * that npm or pip would pick now. Only the supply chain tool reads them, since
- * the rules of the others are for AI software. Nothing is installed or run.
- */
-export async function readDependencies(registry: Registry, added: Record<string, string>, limits: Limits): Promise<DependencyReport[]> {
+/** Reads packages with the supply chain tool, since the rules of the others are for AI software. Nothing is installed or run. */
+function reader(limits: Limits): (target: string, label: string) => Promise<ToolOutcome> {
   const layer = LAYERS.find((l) => l.id === "supply") as Layer;
-  // Python can ask for another version on another system, and each of them gets installed somewhere.
-  const all = Object.entries(added).flatMap(([name, wanted]) => [...new Set(wanted.split(/ \| | or (?=\S)/).map((w) => w.trim()))].map((w) => ({ name, wanted: w })));
   const known = new Map<string, Promise<ToolOutcome>>();
-  const read = (target: string): Promise<ToolOutcome> => {
+  return (target, label) => {
     const before = known.get(target);
     if (before !== undefined) return before;
-    limits.onLayer?.(`the new dependency ${target}`, layer.tool);
+    limits.onLayer?.(`${label} ${target}`, layer.tool);
     const outcome = runTool(layer.tool, [target], { ...limits, isolated: true }).then((report) => layer.read(report));
     known.set(target, outcome);
     return outcome;
   };
+}
+
+const atOnce = () => Math.min(AT_ONCE, os.availableParallelism());
+const unread = (name: string, wanted: string, err: unknown): DependencyReport => ({ name, wanted, status: "error", score: null, reason: withoutLogins(err instanceof Error ? err.message : String(err)), findings: [] });
+const described = (name: string, wanted: string, target: string, { status, score, reason, findings }: ToolOutcome): DependencyReport => ({
+  name,
+  wanted,
+  target,
+  status,
+  score,
+  ...(reason === undefined ? {} : { reason: withoutLogins(reason) }),
+  findings: mostSevereFirst(findings.map(maskedFinding))
+});
+
+/** Reads what a package installs since the other version, each in the version that npm or pip would pick now. */
+export async function readDependencies(registry: Registry, added: Record<string, string>, limits: Limits): Promise<DependencyReport[]> {
+  // Python can ask for another version on another system, and each of them gets installed somewhere.
+  const all = Object.entries(added).flatMap(([name, wanted]) => [...new Set(wanted.split(/ \| | or (?=\S)/).map((w) => w.trim()))].map((w) => ({ name, wanted: w })));
+  const read = reader(limits);
   const reports = await inTurn(
     all.map(({ name, wanted }, i) => async (): Promise<DependencyReport> => {
-      const unread = (reason: string): DependencyReport => ({ name, wanted, status: "error", score: null, reason: withoutLogins(reason), findings: [] });
-      if (i >= MOST) return unread(`only the first ${MOST} are read`);
+      if (i >= MOST) return unread(name, wanted, `only the first ${MOST} are read`);
       try {
         const target = await pick(registry, name, wanted);
-        const outcome = await read(target);
-        return {
-          name,
-          wanted,
-          target,
-          status: outcome.status,
-          score: outcome.score,
-          ...(outcome.reason === undefined ? {} : { reason: withoutLogins(outcome.reason) }),
-          findings: mostSevereFirst(outcome.findings.map(maskedFinding))
-        };
+        return described(name, wanted, target, await read(target, "the new dependency"));
       } catch (err) {
-        return unread(err instanceof Error ? err.message : String(err));
+        return unread(name, wanted, err);
       }
     }),
-    Math.min(AT_ONCE, os.availableParallelism())
+    atOnce()
   );
   // Conditions that lead to one and the same version make no two dependencies.
   return reports.filter((r, i) => r.target === undefined || i === reports.findIndex((o) => o.name === r.name && o.target === r.target));
+}
+
+/**
+ * Reads what the lockfiles of a project install since then. Names are only
+ * looked up where the lockfile says that the package is from npm or PyPI, as
+ * any other name can be private. What a package had in the version before is
+ * nothing new.
+ */
+export async function readPackages({ added, gone }: { added: string[]; gone: string[] }, then: string[], limits: Limits): Promise<DependencyReport[]> {
+  const read = reader(limits);
+  const nameOf = (p: string) => p.replace(/^(\w+:@?[^@=\s]+).*$/, "$1");
+  const byName = new Map<string, string>();
+  const byVersion = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
+  // The one that it replaces says more than one that is still there, and the highest of them the most.
+  for (const list of [then, gone]) for (const p of [...list].sort(byVersion)) if (partsOf(p).from === undefined) byName.set(nameOf(p), p);
+  const isUpdate = (p: string) => byName.has(nameOf(p));
+  const all = [...added.filter((p) => !isUpdate(p)), ...added.filter(isUpdate)];
+  return inTurn(
+    all.map((target, i) => async (): Promise<DependencyReport> => {
+      const { name, version, from } = partsOf(target);
+      const before = byName.get(nameOf(target));
+      const update = before === undefined ? {} : { replaces: before };
+      if (from !== undefined) return { ...unread(name, version, from === UNKNOWN ? "the lockfile does not say where it comes from" : `it comes from ${from}`), ...update };
+      if (i >= MOST_LOCKED) return { ...unread(name, version, TOO_MANY), ...update };
+      try {
+        const report = { ...described(name, version, target, await read(target, before === undefined ? "the new package" : "the updated package")), ...update };
+        if (before === undefined || (report.findings.length === 0 && report.status !== "ungraded")) return report;
+        // When the one before cannot be read any more, all of it counts as new.
+        const old = await read(before, "the version before,").catch(() => undefined);
+        if (old === undefined) return report;
+        return { ...report, findings: mostSevereFirst(difference(old.findings.map(maskedFinding), report.findings, true).added), ...(report.status === "ungraded" && old.status === "ungraded" ? { unreadBefore: true } : {}) };
+      } catch (err) {
+        return { ...unread(name, version, err), ...update };
+      }
+    }),
+    atOnce()
+  );
 }
 
 /** The exact version that gets installed, as in `npm:name@1.2.3`. */
