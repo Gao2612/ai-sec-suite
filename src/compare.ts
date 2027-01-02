@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import { markOf } from "./aside.js";
 import { excerpt, withoutLogins } from "./excerpt.js";
-import { SEVERITIES, UsageError, type Change, type Comparison, type DependencyReport, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
+import { partsOf, UNKNOWN } from "./lockfiles.js";
+import { SEVERITIES, UsageError, type Change, type Comparison, type DependencyReport, type Finding, type LayerReport, type LockedPackages, type Severity, type SuiteReport } from "./types.js";
 
 /** The layers that read the target. What the other two say depends on a program that answers differently each time. */
 const READS = new Set(["code", "supply", "config"]);
@@ -75,9 +76,31 @@ export function compareReports(earlier: SuiteReport, now: SuiteReport): Comparis
     c.dependencies = { added: without(now.dependencies, before.dependencies), gone: without(before.dependencies, now.dependencies) };
   } else if (now.dependencies !== undefined) c.notes.push("The earlier report does not say what the package installs, so a new dependency would go unnoticed");
   else if (before.dependencies !== undefined) c.notes.push("It is not known what the target installs now, so a new dependency would go unnoticed");
+  if (before.locked !== undefined && now.locked !== undefined) comparePackages(c, before.locked, now.locked);
+  else if (now.locked !== undefined && now.locked.packages.length > 0) c.notes.push("The earlier report does not say what the lockfiles install, so a new package would go unnoticed");
   for (const list of [c.added, c.gone]) list.sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
   return c;
 }
+
+/** What the lockfiles install now and did not then. One package in another version counts as added and as gone. */
+function comparePackages(c: Comparison, then: LockedPackages, now: LockedPackages): void {
+  const [old, recent] = [new Set(then.packages), new Set(now.packages)];
+  const isUnknown = (p: string) => p.endsWith(` from ${UNKNOWN}`);
+  // Some lockfiles name no address for any package. One that did, and has such a package now, is another matter.
+  const hadUnknown = then.packages.some(isUnknown);
+  const added = now.packages.filter((p) => !old.has(p));
+  const passedOver = hadUnknown ? added.filter(isUnknown) : [];
+  c.packages = {
+    added: added.filter((p) => !hadUnknown || !isUnknown(p)),
+    gone: then.packages.filter((p) => !recent.has(p)),
+    notRead: Object.fromEntries(Object.entries(now.notRead).filter(([file]) => !Object.hasOwn(then.notRead, file)))
+  };
+  if (passedOver.length > 0) c.notes.push(`The lockfiles do not say where ${passedOver.length} of the new packages come from, as they did not for others then, so these were not read: ${few(passedOver.map((p) => partsOf(p).name))}`);
+  const neither = Object.entries(now.notRead).filter(([file]) => Object.hasOwn(then.notRead, file));
+  if (neither.length > 0) c.notes.push(`A new package would go unnoticed in ${few(neither.map(([file, reason]) => `${file} (${reason})`))}`);
+}
+
+const few = (names: string[]) => [...new Set(names)].slice(0, 5).join(", ") + (new Set(names).size > 5 ? ", …" : "");
 
 /** A finding, and what a package installs, fit to be shown. */
 export const maskedFinding = (f: Finding): Finding => ({ ...f, title: withoutLogins(f.title), message: withoutLogins(f.message), ...(f.snippet === undefined ? {} : { snippet: excerpt(f.snippet) }) });
@@ -92,23 +115,26 @@ function without(list: Record<string, string>, other: Record<string, string>): R
 export const LEFT_OUT = "left out as asked";
 
 /** Why a gate should not open: something came up that is this severe or worse, or could hide in a layer that has no result any more. */
-export function whatIsNew({ added, lost, dependencies }: Comparison, atLeast: Severity): string[] {
+export function whatIsNew({ added, lost, dependencies, packages }: Comparison, atLeast: Severity): string[] {
   const counts = (f: Finding) => SEVERITIES.indexOf(f.severity) <= SEVERITIES.indexOf(atLeast);
   const level = `${atLeast}${atLeast === "critical" ? "" : " or worse"}`;
   const count = added.filter(counts).length;
-  const read = dependencies?.read ?? [];
-  const names = (list: DependencyReport[]) => [...new Set(list.map((d) => d.name))].slice(0, 5).join(", ") + (list.length > 5 ? ", …" : "");
+  const read = [...(dependencies?.read ?? []), ...(packages?.read ?? [])];
+  const files = packages?.read === undefined ? [] : Object.keys(packages.notRead);
+  const names = (list: DependencyReport[]) => few(list.map((d) => d.name));
+  const which = (list: DependencyReport[]) => (list.every((d) => d.replaces === undefined) ? "new" : list.every((d) => d.replaces !== undefined) ? "updated" : "new or updated");
   const bad = read.filter((d) => d.findings.some(counts));
-  const unread = read.filter((d) => !bad.includes(d) && (d.status === "error" || d.status === "ungraded"));
+  const unread = read.filter((d) => !bad.includes(d) && d.unreadBefore !== true && (d.status === "error" || d.status === "ungraded"));
   return [
     ...(count > 0 ? [`${count} new finding${count === 1 ? " is" : "s are"} ${level}`] : []),
-    ...(bad.length > 0 ? [`a new dependency has findings that are ${level}: ${names(bad)}`] : []),
-    ...(unread.length > 0 ? [`something new could hide in new dependencies that were not read in full: ${names(unread)}`] : []),
+    ...(bad.length > 0 ? [`a${which(bad) === "updated" ? "n" : ""} ${which(bad)} dependency has findings that are ${level}: ${names(bad)}`] : []),
+    ...(unread.length > 0 ? [`something new could hide in ${which(unread)} dependencies that were not read in full: ${names(unread)}`] : []),
+    ...(files.length > 0 ? [`a new package could hide in lockfiles that were not read: ${few(files)}`] : []),
     ...(lost.length > 0 ? [`something new could hide in what was not read this time: ${lost.join(", ")}`] : [])
   ];
 }
 
-function difference(before: Finding[], now: Finding[], byFile: boolean): Difference {
+export function difference(before: Finding[], now: Finding[], byFile: boolean): Difference {
   // `1.2.3 is 25 hours old` says the same the next day. What a benchmark says about a failed check holds the answer that it got.
   const about = (f: Finding) => (byFile ? [f.severity, f.rule, f.title, f.file === undefined ? f.message.replace(/\d+/g, "#") : f.message.replace(/`[\w$]{1,3}`/g, "`_`")] : [f.severity, f.rule]);
   const first = pairUp(before, now, (f) => JSON.stringify([...about(f), nameOf(f.file), isAside(f)]), matchPlaces);
@@ -184,7 +210,8 @@ export function readReport(file: string): SuiteReport | undefined {
     f !== null && isText(f.rule, f.title, f.message, f.file ?? "", f.snippet ?? "") && SEVERITIES.includes(f.severity) && (f.line === undefined || typeof f.line === "number");
   const isLayer = (l: LayerReport | null) => l !== null && isText(l.id, l.status, l.toolVersion ?? "") && Array.isArray(l.findings) && l.findings.every(isFinding);
   const { score } = report.summary ?? {};
+  const isLocked = (l: Partial<LockedPackages> | undefined) => l === undefined || (l !== null && Array.isArray(l.packages) && l.packages.every((p) => typeof p === "string" && partsOf(p).name !== undefined) && typeof l.notRead === "object" && isList(l.notRead));
   const isList = (d: unknown) => d === undefined || (typeof d === "object" && d !== null && isText(...Object.values(d)));
-  if (!isText(report.timestamp, report.verdict, report.target ?? "", report.resolved ?? "") || (score !== null && typeof score !== "number") || !isList(report.dependencies) || !Array.isArray(report.layers) || !report.layers.every(isLayer)) throw damaged("it is damaged");
+  if (!isText(report.timestamp, report.verdict, report.target ?? "", report.resolved ?? "") || (score !== null && typeof score !== "number") || !isList(report.dependencies) || !isLocked(report.locked) || !Array.isArray(report.layers) || !report.layers.every(isLayer)) throw damaged("it is damaged");
   return report as SuiteReport;
 }

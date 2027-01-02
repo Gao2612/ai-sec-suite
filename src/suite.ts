@@ -5,7 +5,7 @@ import { asideNote, hasSevereAside } from "./aside.js";
 import { withoutLogins } from "./excerpt.js";
 import type { FolderReport } from "./folderWorker.js";
 import { compareReports, LEFT_OUT, masked, maskedFinding } from "./compare.js";
-import { readDependencies } from "./dependencies.js";
+import { readDependencies, readPackages } from "./dependencies.js";
 import { inTurn } from "./inTurn.js";
 import { LAYERS, type Layer } from "./layers.js";
 import { describeOverlaps } from "./overlaps.js";
@@ -13,7 +13,7 @@ import { runScript, runTool } from "./runTool.js";
 import { countBySeverity, gradeOf, mostSevereFirst, summarize } from "./score.js";
 import { kindOf } from "./target.js";
 import { unpack, type Unpacked } from "./unpack.js";
-import { UsageError, type LayerReport, type LayerStatus, type SuiteOptions, type SuiteReport, type ToolOutcome } from "./types.js";
+import { UsageError, type LayerReport, type LayerStatus, type LockedPackages, type SuiteOptions, type SuiteReport, type ToolOutcome } from "./types.js";
 import { VERSION } from "./version.js";
 
 const DEFAULT_TIMEOUT_MS = 900_000;
@@ -40,6 +40,9 @@ export async function runSuite({ compare, ...options }: SuiteOptions): Promise<S
   // The names in an archive on this computer can be private, so they are not looked up.
   if (comparison?.dependencies !== undefined && registry !== undefined && Object.keys(added).length > 0 && report.layers.some((l) => l.id === "supply" && l.status !== "skipped")) {
     comparison.dependencies.read = await readDependencies(registry, added, { toolsDir: options.toolsDir, timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS, onLayer: options.onLayer });
+  }
+  if (comparison?.packages !== undefined && report.layers.some((l) => l.id === "supply" && l.status !== "skipped")) {
+    comparison.packages.read = await readPackages(comparison.packages, earlier?.locked?.packages ?? [], { toolsDir: options.toolsDir, timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS, onLayer: options.onLayer });
   }
   // The code of a published package is public. Any other can hold what no mask knows, and reports end up in build logs.
   const isPublic = (target: string | null) => options.showCode === true || (target !== null && /^(?:npm|pypi):./.test(target));
@@ -109,6 +112,7 @@ async function scan(options: SuiteOptions, comparing = false): Promise<SuiteRepo
   };
 
   const layers: LayerReport[] = [];
+  const reading = kind === "folder" ? lockedIn(forTools.target as string, options.exclude, limits.timeoutMs) : undefined;
   let resolved: string | undefined;
   let dependencies: Record<string, string> | undefined;
   try {
@@ -124,6 +128,7 @@ async function scan(options: SuiteOptions, comparing = false): Promise<SuiteRepo
     unpacked?.remove();
   }
 
+  const locked = await reading;
   return {
     tool: "ai-sec-suite",
     version: VERSION,
@@ -131,6 +136,7 @@ async function scan(options: SuiteOptions, comparing = false): Promise<SuiteRepo
     target: options.target ?? null,
     ...(resolved === undefined ? {} : { resolved }),
     ...(dependencies === undefined ? {} : { dependencies }),
+    ...(locked === undefined ? {} : { locked }),
     timestamp: new Date().toISOString(),
     ...summarize(layers, Object.fromEntries(LAYERS.map((l) => [l.id, l.weight]))),
     layers,
@@ -147,6 +153,16 @@ async function projectNote(folder: string, { findings }: ToolOutcome, timeoutMs:
   } catch {
     // The result stands without it.
     return [];
+  }
+}
+
+/** What the lockfiles install. In a process of its own, like all that reads the files of a project. */
+async function lockedIn(folder: string, exclude: string[] = [], timeoutMs: number): Promise<LockedPackages> {
+  try {
+    const worker = path.join(path.dirname(fileURLToPath(import.meta.url)), "lockfiles.js");
+    return (await runScript(worker, [folder, ...exclude], { timeoutMs: Math.min(timeoutMs, 60_000), isolated: true })) as LockedPackages;
+  } catch (err) {
+    return { packages: [], notRead: { "the lockfiles": err instanceof Error ? err.message : String(err) } };
   }
 }
 
