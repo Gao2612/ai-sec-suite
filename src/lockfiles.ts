@@ -41,16 +41,25 @@ const text = (value: unknown): string | undefined => {
   return value;
 };
 
+/** The name and the version in an address of the public registry. Yarn has a name of its own for the same one. */
+function onNpm(address: string): { name: string; version: string } | undefined {
+  const [, owner, file] = /^https:\/\/registry\.(?:npmjs\.org|yarnpkg\.com)\/([^?#\s]{1,400}?)\/-\/([^/?#\s]{1,400})\.tgz(?:[?#]|$)/.exec(address) ?? [];
+  const name = owner?.replace(/%40/, "@").replace(/%2f/i, "/");
+  const start = `${name?.split("/").at(-1)}-`;
+  return name !== undefined && file.startsWith(start) ? { name, version: file.slice(start.length) } : undefined;
+}
+
 /** The address, unless it is that of this very package on the public registry. */
 function notFromNpm(name: string, version: string | undefined, resolved: string | undefined): string | undefined {
   if (resolved === undefined || resolved === "") return UNKNOWN;
-  // Yarn has a name of its own for the same registry.
-  const [, owner, file] = /^https:\/\/registry\.(?:npmjs\.org|yarnpkg\.com)\/([^?#\s]{1,400}?)\/-\/([^/?#\s]{1,400})\.tgz(?:[?#]|$)/.exec(resolved) ?? [];
-  const plain = owner?.replace(/%40/, "@").replace(/%2f/i, "/");
-  if (plain === name && file === `${name.split("/").at(-1)}-${version}`) return undefined;
+  const there = onNpm(resolved);
+  if (there?.name === name && there.version === version) return undefined;
   // Behind an archive stands a checksum, and behind a repository the commit.
   return resolved.replace(/(\.(?:tgz|tar\.gz|tar))#.*$/s, "$1");
 }
+
+/** This list has the address of such a package in the place of its version. */
+const withoutVersion = (locked: string) => locked.replace(/^(npm:@?[^@\s]+)@\S+(?= from )/, "$1");
 
 function readNpm(source: string): string[] {
   let lock: Record<string, unknown>;
@@ -60,6 +69,7 @@ function readNpm(source: string): string[] {
     throw new Error("it is no valid JSON");
   }
   const found: string[] = [];
+  const bundled: string[] = [];
   if (lock.packages !== undefined) {
     const packages = object(lock.packages);
     for (const [key, value] of Object.entries(packages)) {
@@ -72,24 +82,31 @@ function readNpm(source: string): string[] {
       if (e.link === true && !/^[a-z+]+:/i.test(resolved ?? "")) continue;
       // It comes along in the archive of the package above it.
       const above = object(packages[key.slice(0, at).replace(/\/$/, "")]);
-      if (e.inBundle === true && resolved === undefined && at > 0 && (above.bundleDependencies !== undefined || above.inBundle === true)) continue;
+      if (e.inBundle === true && resolved === undefined && at > 0 && (above.bundleDependencies !== undefined || above.inBundle === true)) {
+        bundled.push(entry("npm", name, version, UNKNOWN));
+        continue;
+      }
       found.push(entry("npm", name, version, notFromNpm(name, version, resolved)));
     }
-    return found;
   }
-  // npm up to version 6.
+  // For npm up to version 6. Most files with the list above have none, and one that has both has to name the same.
+  const known = new Set([...found.map(withoutVersion), ...bundled]);
   const left = [{ tree: object(lock.dependencies), inside: false }];
   for (let next = left.pop(); next !== undefined; next = left.pop()) {
     for (const [installed, value] of Object.entries(next.tree)) {
       const e = object(value);
       const written = text(e.version) ?? "";
       if (e.dependencies !== undefined) left.push({ tree: object(e.dependencies), inside: true });
-      if (e.bundled === true && next.inside) continue;
+      if (e.bundled === true && next.inside && typeof e.resolved !== "string" && lock.packages === undefined) continue;
       const [, alias, aliased] = /^npm:((?:@[^/@]{1,100}\/)?[^/@]{1,214})@([^@]{1,200})$/.exec(written) ?? [];
       const [name, version] = [alias ?? installed, aliased ?? written];
       // A folder of the project.
       if (/^file:/.test(version) && !/\.(?:tgz|tar\.gz|tar)$/i.test(version)) continue;
-      found.push(/[:/]/.test(version) ? entry("npm", name, undefined, version) : entry("npm", name, version || undefined, notFromNpm(name, version, text(e.resolved))));
+      const there = onNpm(version);
+      // `false` stands for a package that comes along in another one.
+      const resolved = e.resolved === false ? undefined : text(e.resolved);
+      const locked = there?.name === name ? entry("npm", name, there.version) : /[:/]/.test(version) ? entry("npm", name, undefined, notFromNpm(name, undefined, version)) : entry("npm", name, version || undefined, notFromNpm(name, version, resolved));
+      if (!known.has(locked)) found.push(locked);
     }
   }
   return found;

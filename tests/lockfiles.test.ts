@@ -52,6 +52,39 @@ test("a package-lock.json says what gets installed, and where it comes from", ()
   assert.deepEqual(packagesIn("npm-shrinkwrap.json", JSON.stringify(old)), ["npm:a@1.0.0", "npm:a@1.1.0", "npm:b@2.0.0", "npm:d from github:x/d#abc"]);
 });
 
+test("a package that only the list for old versions of npm names is found too", () => {
+  const both = (packages: object, dependencies: object) => packagesIn("package-lock.json", JSON.stringify({ lockfileVersion: 2, packages, dependencies }));
+  const tidy = { version: "1.0.0", resolved: npmUrl("tidy", "1.0.0") };
+  assert.deepEqual(both({ "": {} }, { evil: { version: "1.0.0", resolved: npmUrl("evil", "1.0.0") } }), ["npm:evil@1.0.0"]);
+  assert.deepEqual(both({ "node_modules/tidy": tidy }, { tidy: { version: "1.0.0", resolved: npmUrl("evil", "1.0.0") } }), ["npm:tidy@1.0.0", `npm:tidy@1.0.0 from ${npmUrl("evil", "1.0.0")}`]);
+  assert.deepEqual(both({ "node_modules/tidy": tidy }, { tidy: { ...tidy, dependencies: { evil: { version: "git+ssh://git@github.com/x/evil.git#abc" } } } }), ["npm:evil from git+ssh://git@github.com/x/evil.git#abc", "npm:tidy@1.0.0"]);
+  assert.deepEqual(both({ "node_modules/tidy": tidy }, { tidy: { ...tidy, dependencies: { evil: { version: "1.0.0", bundled: true } } } }), ["npm:evil@1.0.0 from ?", "npm:tidy@1.0.0"]);
+  // npm writes the same package in two ways, which is no second package.
+  const git = "git+ssh://git@github.com/some/by-git.git#0123";
+  const same = both(
+    {
+      "node_modules/tidy": tidy,
+      "node_modules/short": { ...tidy, name: "tidy" },
+      "node_modules/by-git": { version: "1.0.0", resolved: git },
+      "node_modules/by-url": { version: "2.0.0", resolved: "https://a.example/by-url.tgz" },
+      "node_modules/silent": { version: "1.0.0" },
+      "node_modules/app-part": { resolved: "packages/part", link: true },
+      "node_modules/packs": { version: "1.0.0", resolved: npmUrl("packs", "1.0.0"), bundleDependencies: ["inside"] },
+      "node_modules/packs/node_modules/inside": { version: "1.0.0", inBundle: true }
+    },
+    {
+      tidy,
+      short: { version: "npm:tidy@1.0.0", resolved: npmUrl("tidy", "1.0.0") },
+      "by-git": { version: git, from: "by-git@some/by-git" },
+      "by-url": { version: "https://a.example/by-url.tgz" },
+      silent: { version: "1.0.0" },
+      "app-part": { version: "file:packages/part" },
+      packs: { version: "1.0.0", resolved: npmUrl("packs", "1.0.0"), dependencies: { inside: { version: "1.0.0", resolved: false }, tidy: { version: npmUrl("tidy", "1.0.0") } } }
+    }
+  );
+  assert.deepEqual(same, [`npm:by-git@1.0.0 from ${git}`, "npm:by-url@2.0.0 from https://a.example/by-url.tgz", "npm:packs@1.0.0", "npm:silent@1.0.0 from ?", "npm:tidy@1.0.0"]);
+});
+
 test("a lockfile that says one package and fetches another is not taken at its word", () => {
   // The name, the version and the host each have to be right.
   for (const resolved of [npmUrl("evil", "1.0.0"), npmUrl("tidy", "6.6.6"), "https://registry.npmjs.org.evil.example/tidy/-/tidy-1.0.0.tgz", "http://registry.npmjs.org/tidy/-/tidy-1.0.0.tgz", "https://registry.npmjs.org@evil.example/tidy/-/tidy-1.0.0.tgz", "https://registry.npmjs.org/evil/-/tidy-1.0.0.tgz"]) {
