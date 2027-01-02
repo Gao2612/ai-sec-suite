@@ -73,7 +73,7 @@ export interface SuiteReport {
   target: string | null;
   /** For a published package, the exact version that was read, as in `npm:name@1.2.3`. */
   resolved?: string;
-  /** What a package installs along with it, and with which version. Nobody read the code of these. */
+  /** What a package installs along with it, and with which version. The score says nothing about these. */
   dependencies?: Record<string, string>;
   timestamp: string;
   verdict: Verdict;
@@ -106,10 +106,30 @@ export interface Comparison {
   /** How many findings are in both. */
   unchanged: number;
   /** What the package installs now and did not then, or the other way round. Only when both reports say what it installs. */
-  dependencies?: { added: Record<string, string>; gone: Record<string, string> };
+  dependencies?: {
+    added: Record<string, string>;
+    gone: Record<string, string>;
+    /** What the supply chain tool says about the added ones. Only for a published package, and not when that layer was left out. */
+    read?: DependencyReport[];
+  };
   /** Layers that failed, or that had a result or a score then and have none now. Something new could hide there. */
   lost: LayerId[];
   notes: string[];
+}
+
+/** A new dependency. Its findings count for `--fail-on-new`, and never for the score and verdict of the target. */
+export interface DependencyReport {
+  name: string;
+  /** The version as the package asks for it. */
+  wanted: string;
+  /** What was read: the version that gets installed now, as in `npm:name@1.2.3`. */
+  target?: string;
+  /** `empty` when it holds no code, and `error` when it was not read at all. */
+  status: "graded" | "ungraded" | "empty" | "error";
+  score: number | null;
+  reason?: string;
+  /** Most severe first. */
+  findings: Finding[];
 }
 
 export interface Change extends Finding {

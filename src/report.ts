@@ -1,6 +1,6 @@
 import { overlapsOf, type Sighting } from "./overlaps.js";
-import { titles } from "./score.js";
-import { SEVERITIES, type Change, type Comparison, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
+import { countBySeverity, gradeOf, titles } from "./score.js";
+import { SEVERITIES, type Change, type Comparison, type DependencyReport, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
 
 /** Problems, not findings: one that comes back in twenty places must not push out the next. */
 const SHOWN_PER_LAYER = 5;
@@ -70,11 +70,40 @@ export function summaryOf(c: Comparison): string {
 export function newDependencies({ dependencies, target }: Comparison): string[] {
   const added = Object.entries(dependencies?.added ?? {});
   if (added.length === 0) return [];
+  if (dependencies?.read !== undefined) return readLines(dependencies.read);
   const from = /^pypi:|\.whl$|\.tar\.gz$/.test(target ?? "") ? "pypi" : "npm";
   return [
     ...added.slice(0, SHOWN_NEW).map(([name, wanted]) => `New dependency ${printable(`${name} ${wanted}`.trim(), SHOWN_DEPENDENCY)}`),
     ...(added.length > SHOWN_NEW ? [`and ${added.length - SHOWN_NEW} more new dependencies, all of them in the JSON report`] : []),
     `The code of ${added.length === 1 ? "this dependency" : "these dependencies"} was not read. To check one: ai-sec-suite ${from}:<name>`
+  ];
+}
+
+/** Those with something to say come first, since a long list is cut. */
+function readLines(read: DependencyReport[]): string[] {
+  const worst = (d: DependencyReport) => (d.findings.length > 0 ? SEVERITIES.indexOf(d.findings[0].severity) : SEVERITIES.length) + (d.status === "error" || d.status === "ungraded" ? 0 : 0.5);
+  const sorted = [...read].sort((a, b) => worst(a) - worst(b));
+  const lines = sorted.slice(0, SHOWN_NEW).flatMap((d) => {
+    const found = counts(countBySeverity(d.findings));
+    const result = {
+      graded: `${d.score}/100 (${gradeOf(d.score)}), ${found}`,
+      ungraded: `no score: ${d.reason}${d.findings.length > 0 ? `; found so far: ${found}` : ""}`,
+      empty: `nothing to check: ${d.reason}`,
+      error: `NOT READ: ${d.reason}`
+    }[d.status];
+    // Under an alias another package gets installed, and then its name is shown as well.
+    const read = d.target?.replace(/^(?:npm|pypi):/, "");
+    const version = ["@", "=="].map((sign) => d.name + sign).find((start) => read?.startsWith(start));
+    const which = read === undefined ? "" : `, read in version ${read.slice(version?.length ?? 0)}`;
+    return [
+      `New dependency ${printable(`${d.name} ${d.wanted}`.trim(), SHOWN_DEPENDENCY)}${which}: ${result}`,
+      ...d.findings.filter((f) => f.severity !== "low").slice(0, SHOWN_PLACES).map((f) => `  [${f.severity.toUpperCase()}] ${f.rule} ${f.title}${f.file === undefined ? "" : `  ${placeOf(f)}`}`)
+    ];
+  });
+  return [
+    ...lines,
+    ...(sorted.length > SHOWN_NEW ? [`and ${sorted.length - SHOWN_NEW} more new dependencies, all of them in the JSON report`] : []),
+    "New dependencies count neither for the score nor for the verdict. What they install in turn was not read"
   ];
 }
 

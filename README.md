@@ -129,7 +129,7 @@ The two benchmarks have no severities of their own. The suite counts each failed
 ```jsonc
 {
   "tool": "ai-sec-suite",
-  "version": "0.2.10",
+  "version": "0.2.11",
   "schemaVersion": 1,
   "target": "/path/to/project",
   "resolved": "npm:name@1.2.3",     // only for a published package: the version that was read
@@ -173,7 +173,11 @@ The two benchmarks have no severities of their own. The suite counts each failed
     "added": [],                    // findings as above, each with its "layer"
     "gone": [],
     "unchanged": 3,
-    "dependencies": { "added": { "name": "^1.0.0" }, "gone": {} },  // only when both sides say what they install
+    "dependencies": {               // only when both sides say what they install
+      "added": { "name": "^1.0.0" },
+      "gone": {},
+      "read": []                    // the new ones of a published package: version read, score and findings
+    },
     "lost": [],                     // layers that failed, or have lost their result or score
     "notes": []
   }
@@ -197,14 +201,14 @@ It also takes an earlier JSON report of the suite, which is the only way to comp
 
 - **The same finding** is one where the same rule says the same about the same file and the same line of code. Its line number may change, and so may the names that a bundler makes up for files and variables. Code that moved to a file of the same name in another folder counts as before, unless it came out of the tests or examples. A line that was rewritten counts as new.
 - **A report on a folder or a file holds no code**, unless it was made with `--show-code`. Against such a report only the number of equal findings in each file counts, so one that is fixed while another of the same kind comes up in the same file goes unnoticed. Comparing with another folder does not have this gap.
-- **New dependencies** of a package are named, and so is one that now comes from a Git address, a link or a package of another name. Nobody has read their code: an update can look clean because everything that is wrong with it is in a package that it pulls in. That is how `event-stream` was attacked in 2018. They are no findings, so `--fail-on-new` does not stop at them. For a folder or an MCP bundle nothing is listed.
+- **New dependencies** of a package are named, and so is one that now comes from a Git address, a link or a package of another name. An update can look clean because everything that is wrong with it is in a package that it pulls in. That is how `event-stream` was attacked in 2018. So when the target is a package on npm or PyPI, the `supply` layer reads each of them, up to 40, in the version that npm or pip would install now. What it finds counts for `--fail-on-new`, but not for the score and the verdict, which are about the target. What they install in turn is not read. For an archive on your computer the new ones are only named, since a name that is looked up could be a private one. For a folder or an MCP bundle nothing is listed.
 - **A layer that has no result any more** is listed, and its findings are not taken for fixed. When a layer could not read everything, neither then nor now, a note says what was left out.
 
 ## As a gate
 
 `--fail-under <score>` exits with 1 when the total is lower **or when there is no total**. 75 lets through exactly the runs with the verdict `ok`, 40 stops exactly those with `do-not-use`. Exit code 2 means wrong usage.
 
-`--fail-on-new <severity>` goes with `--compare` and is for a project that cannot get to 75 yet. It exits with 1 when a finding is new that is this severe or worse, **or when a layer failed, or has lost the result or the score that it had then**, because something new could hide there.
+`--fail-on-new <severity>` goes with `--compare` and is for a project that cannot get to 75 yet. It exits with 1 when a finding is new that is this severe or worse, **or when a layer failed, or has lost the result or the score that it had then, or when a new dependency could not be read in full**, because something new could hide there. One with compiled files counts as not read in full.
 
 A report from the last run is removed from `--output` before the scan. It would be scanned along with the project, and after a crash an old pass would still lie there.
 
@@ -285,7 +289,7 @@ Runs the whole chain on four sample sets, one for each verdict. See [`samples/`]
 - **It is as good as its tools.** A false alarm in one of them can turn the verdict to `do-not-use`. Read the finding before you act on it.
 - **`ok` is not proof.** It means that the layers that ran found nothing.
 - **Links out of the project are not followed.** Code behind one is not read, so there is no score for that layer.
-- **Dependencies are not followed.** Audit each one with `npm:<name>`.
+- **Dependencies are not followed.** Only with `--compare` are the new ones read. Audit any other with `npm:<name>`.
 - **Bundled code in a package is hard to judge.** Findings of the `code` layer can come from a library that was bundled into `dist/`. From PyPI, `code` and `config` read the wheel only, or the source archive when there is no wheel; `supply` always reads both.
 - **The same problem can count twice**, for example an open port that both `code` and `config` report.
 - `--exclude` is handed on as it is, and the tools read patterns differently. A plain path works in all three.
