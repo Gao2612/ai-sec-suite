@@ -5,6 +5,7 @@ import { asideNote, hasSevereAside } from "./aside.js";
 import { withoutLogins } from "./excerpt.js";
 import type { FolderReport } from "./folderWorker.js";
 import { compareReports, LEFT_OUT, masked, maskedFinding } from "./compare.js";
+import { readDependencies } from "./dependencies.js";
 import { inTurn } from "./inTurn.js";
 import { LAYERS, type Layer } from "./layers.js";
 import { describeOverlaps } from "./overlaps.js";
@@ -34,6 +35,12 @@ export async function runSuite({ compare, ...options }: SuiteOptions): Promise<S
   }
   const report = await scan(options, earlier !== undefined);
   const comparison = earlier && compareReports(earlier, report);
+  const registry = /^(npm|pypi):./.exec(report.target ?? "")?.[1] as "npm" | "pypi" | undefined;
+  const added = comparison?.dependencies?.added ?? {};
+  // The names in an archive on this computer can be private, so they are not looked up.
+  if (comparison?.dependencies !== undefined && registry !== undefined && Object.keys(added).length > 0 && report.layers.some((l) => l.id === "supply" && l.status !== "skipped")) {
+    comparison.dependencies.read = await readDependencies(registry, added, { toolsDir: options.toolsDir, timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS, onLayer: options.onLayer });
+  }
   // The code of a published package is public. Any other can hold what no mask knows, and reports end up in build logs.
   const isPublic = (target: string | null) => options.showCode === true || (target !== null && /^(?:npm|pypi):./.test(target));
   if (!isPublic(report.target)) {

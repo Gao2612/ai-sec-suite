@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { markOf } from "./aside.js";
 import { excerpt, withoutLogins } from "./excerpt.js";
-import { SEVERITIES, UsageError, type Change, type Comparison, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
+import { SEVERITIES, UsageError, type Change, type Comparison, type DependencyReport, type Finding, type LayerReport, type Severity, type SuiteReport } from "./types.js";
 
 /** The layers that read the target. What the other two say depends on a program that answers differently each time. */
 const READS = new Set(["code", "supply", "config"]);
@@ -92,10 +92,18 @@ function without(list: Record<string, string>, other: Record<string, string>): R
 export const LEFT_OUT = "left out as asked";
 
 /** Why a gate should not open: something came up that is this severe or worse, or could hide in a layer that has no result any more. */
-export function whatIsNew({ added, lost }: Comparison, atLeast: Severity): string[] {
-  const count = added.filter((f) => SEVERITIES.indexOf(f.severity) <= SEVERITIES.indexOf(atLeast)).length;
+export function whatIsNew({ added, lost, dependencies }: Comparison, atLeast: Severity): string[] {
+  const counts = (f: Finding) => SEVERITIES.indexOf(f.severity) <= SEVERITIES.indexOf(atLeast);
+  const level = `${atLeast}${atLeast === "critical" ? "" : " or worse"}`;
+  const count = added.filter(counts).length;
+  const read = dependencies?.read ?? [];
+  const names = (list: DependencyReport[]) => [...new Set(list.map((d) => d.name))].slice(0, 5).join(", ") + (list.length > 5 ? ", …" : "");
+  const bad = read.filter((d) => d.findings.some(counts));
+  const unread = read.filter((d) => !bad.includes(d) && (d.status === "error" || d.status === "ungraded"));
   return [
-    ...(count > 0 ? [`${count} new finding${count === 1 ? " is" : "s are"} ${atLeast}${atLeast === "critical" ? "" : " or worse"}`] : []),
+    ...(count > 0 ? [`${count} new finding${count === 1 ? " is" : "s are"} ${level}`] : []),
+    ...(bad.length > 0 ? [`a new dependency has findings that are ${level}: ${names(bad)}`] : []),
+    ...(unread.length > 0 ? [`something new could hide in new dependencies that were not read in full: ${names(unread)}`] : []),
     ...(lost.length > 0 ? [`something new could hide in what was not read this time: ${lost.join(", ")}`] : [])
   ];
 }
