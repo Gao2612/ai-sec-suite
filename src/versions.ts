@@ -190,6 +190,14 @@ function comparePython(a: Pep440, b: Pep440, withLocal = true): Order {
 
 const isEarly = (v: Pep440) => v.pre !== undefined || v.dev !== undefined;
 
+/** `>1` does not take 1.post1 or 1+local, and `>1.post1` takes what comes after the local versions of that one. */
+function isAbove(v: Pep440, w: Pep440): boolean {
+  if (w.dev !== undefined) return comparePython(v, { ...w, dev: w.dev + 1 }, false) >= 0;
+  if (w.post !== undefined) return comparePython(v, { ...w, post: w.post + 1, dev: 0 }, false) >= 0;
+  const { post, dev: _, ...base } = v;
+  return comparePython(v, w, false) > 0 && (post === undefined || comparePython(base, w, false) !== 0);
+}
+
 /** One part such as `>=1.2`. Undefined when it cannot be read. */
 function readSpecifier(text: string): { fits: (v: Pep440) => boolean; early: boolean; exact: boolean } | undefined {
   const [, sign, wanted, star] = /^(===|~=|==|!=|<=|>=|<|>)\s*([^\s*]+?)(\.\*)?$/.exec(text.trim()) ?? [];
@@ -205,12 +213,12 @@ function readSpecifier(text: string): { fits: (v: Pep440) => boolean; early: boo
     "<=": (v) => public_(v) <= 0,
     ">=": (v) => public_(v) >= 0,
     "~=": (v) => public_(v) >= 0 && begins(v, w.release.length - 1),
-    // `<2` does not take 2.0b1, nor `>1` 1.post1 or 1+local.
-    "<": (v) => public_(v) < 0 && !(isEarly(v) && !isEarly(w) && compareRelease(v, w) === 0),
-    ">": (v) => public_(v) > 0 && !(((v.post !== undefined && w.post === undefined) || v.local.length > 0) && compareRelease(v, w) === 0)
+    // `<2` does not take 2.0b1.
+    "<": (v) => comparePython(v, isEarly(w) ? w : { ...w, dev: 0 }, false) < 0,
+    ">": (v) => isAbove(v, w)
   };
   if (sign === "~=" && w.release.length < 2) return undefined;
-  return { fits: fits[sign], early: isEarly(w) && !/^(?:!=|[<>])$/.test(sign), exact: star === undefined && /^={2,3}$/.test(sign) };
+  return { fits: fits[sign], early: isEarly(w) && sign !== "!=", exact: star === undefined && /^={2,3}$/.test(sign) };
 }
 
 /** What pip installs: the highest version that fits. One that is not final, or was withdrawn, only if it is asked for or there is no other. */

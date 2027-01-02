@@ -31,10 +31,18 @@ const PYPI = ["0.9", "1.0", "1.0.post1", "1.0.1", "1.1a1", "1.1", "1.2.dev3", "1
 test("the version of a Python dependency is the one that pip picks", () => {
   const cases: [string, string | undefined][] = [
     [">=1,<2", "1.10"], ["~=1.0", "1.10"], ["~=1.0.0", "1.0.1"], ["==1.0", "1.0"], ["==1.0.*", "1.0.1"], ["==1.*", "1.10"], ["(>=1.0,<1.1)", "1.0.1"], ["<2.0", "1.10"], ["<=2.0,>=2.0b1", "2.0+local.1"],
-    [">1.0,<1.0.1", undefined], ["===1.0", "1.0"], ["== 1.0.0", "1.0"], ["!=1!0.1,<1!0", "2.0+local.1"], ["", "1!0.1"], ["== 2.1b2", "2.1b2"], ["<2.0rc1,!=1.10", "1.1"], ["==2.0+local.1", "2.0+local.1"], [">=1.1a1,<1.1", undefined], [">=1.1a1,<1.1rc1", "1.1a1"],
+    [">1.0,<1.0.1", undefined], ["===1.0", "1.0"], ["== 1.0.0", "1.0"], ["!=1!0.1,<1!0", "2.0+local.1"], ["", "1!0.1"], ["== 2.1b2", "2.1b2"], ["<2.0rc1,!=1.10", "2.0b1"], ["==2.0+local.1", "2.0+local.1"], [">=1.1a1,<1.1", undefined], [">=1.1a1,<1.1rc1", "1.1a1"],
     [">=2!0", undefined], ["nonsense", undefined], ["@ https://x.example/y.whl", undefined], [">=1.*", undefined], ["~=1", undefined], ["^1", undefined]
   ];
   for (const [range, wanted] of cases) assert.equal(pypiVersion(range, PYPI), wanted, range);
+  // An early version next to `<` or `>` asks for early ones as well, as in `protobuf>=3,<7.0.0.dev0`. Next to `!=` it does not.
+  const more: [string, string[], string | undefined][] = [
+    [">=3,<7.0.0.dev0", ["6.0", "6.1rc1", "7.0.0rc1"], "6.1rc1"], [">1.0rc1", ["1.0", "1.1b1"], "1.1b1"], ["!=1.0rc1", ["1.0", "1.1b1"], "1.0"],
+    ["<2.3.post1", ["2.3rc1"], "2.3rc1"], ["<1.3.post1", ["1.3.0.dev1", "1.3.post1.dev0"], "1.3.0.dev1"], ["<1.3", ["1.3.dev1", "1.2"], "1.2"],
+    [">3.2a1", ["3.2.post1"], "3.2.post1"], [">3.1.0rc1", ["3.1.0+cu1"], "3.1.0+cu1"], [">2.3.dev1", ["2.3.0+cu1"], "2.3.0+cu1"],
+    [">3.2", ["3.2.post1", "3.2+cu1"], undefined], [">3.2a1", ["3.2a1.post1", "3.2a1+cu1"], undefined], [">3.2.post1", ["3.2.post1+cu1", "3.2.post2.dev0"], "3.2.post2.dev0"], [">3.2.dev1", ["3.2.dev1+cu1", "3.2.dev2"], "3.2.dev2"]
+  ];
+  for (const [range, versions, wanted] of more) assert.equal(pypiVersion(range, versions), wanted, range);
   // One that was withdrawn is for those who name it.
   const yanked = (v: string) => v === "1.10" || v === "1!0.1";
   assert.equal(pypiVersion(">=1,<2", PYPI, yanked), "1.1");
