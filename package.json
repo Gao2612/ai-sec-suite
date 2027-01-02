@@ -54,8 +54,8 @@
   },
   "dependencies": {
     "agent-injection-redteam": "github:Gao2612/agent-injection-redteam#6360fcdb38f1c78e20800dd7713dfe95c9f81aed",
-    "local-ai-ingestion-bench": "github:Gao2612/local-ai-ingestion-bench#7f4d46ca01e7a13593072f608ba2c957482e239a",
-    "mcp-config-audit": "github:Gao2612/mcp-config-audit#b06f35448f9e296047962adc5fc09fac342bbc5b",
+    "local-ai-ingestion-bench": "github:Gao2612/local-ai-ingestion-bench#1c3760c6ef65e303be29275cb20ae6b07abc3c8a",
+    "mcp-config-audit": "github:Gao2612/mcp-config-audit#3e7e60bb1f8ba46c3f7acf66afd9d3aecea6d813",
     "mcp-desktop-guard": "github:Gao2612/mcp-desktop-guard#bc085ca996990239e9d86ec100c569829addb861",
     "mcp-supply-audit": "github:Gao2612/mcp-supply-audit#bd12f716a96b33d401dc47a3f4cef96c83b0d15b"
   },
